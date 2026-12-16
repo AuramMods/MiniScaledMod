@@ -1,29 +1,35 @@
 modLoader="javafml"
 loaderVersion="[47,)"
 license="Apache License 2.0"
-issueTrackerURL="https://github.com/Exouxas/MiniScaledMod-UnofficialForgePort/issues"
+issueTrackerURL="https://github.com/AuramMods/MiniScaledMod/issues"
 
 [[mods]]
     modId="mini_scaled"
     version="${version}"
     displayName="MiniScaled"
     description='''
-        Create scale boxes easily using Immersive Portals functionality.
-        You can enter the scale box seamlessly without loading screen.
+        Build inside a scale box and display it as a miniature using Optics.
     '''
     logoFile="assets/mini_scaled/icon.png"
-    authors="qouteall"
+    authors="qouteall, Exouxas, AuramMods"
 
 [[dependencies.mini_scaled]]
     modId="forge"
     mandatory=true
-    versionRange="[47,)"
+    versionRange="[47.4.10,48)"
     ordering="NONE"
     side="BOTH"
 
 [[dependencies.mini_scaled]]
     modId="minecraft"
     mandatory=true
-    versionRange="[1.20.1,1.21)"
+    versionRange="[1.20.1]"
     ordering="NONE"
+    side="BOTH"
+
+[[dependencies.mini_scaled]]
+    modId="optics_portals"
+    mandatory=true
+    versionRange="[${optics},0.2.0)"
+    ordering="AFTER"
     side="BOTH"

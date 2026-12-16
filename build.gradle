@@ -1,169 +1,53 @@
 plugins {
-	id 'net.minecraftforge.gradle' version '[6.0,6.2)'
-	id 'org.spongepowered.mixin' version '0.7.+'
-	id 'maven-publish'
-}
-
-def useRealImmersivePortalsDeps = (project.findProperty('useRealImmersivePortalsDeps') ?: 'false').toString().toBoolean()
-
-java {
-	toolchain.languageVersion = JavaLanguageVersion.of(17)
-}
-
-// Compile-only API stubs for Immersive Portals (Forge) + q_misc_util.
-// This makes `gradlew build` work in environments where the real artifacts are not available.
-// Enable real deps by passing: -PuseRealImmersivePortalsDeps=true
-sourceSets {
-	ipstubs {
-		java {
-			srcDir 'src/ipstubs/java'
-		}
-		resources.srcDirs = []
-		// IMPORTANT: do not include ipstubs output on its own compileClasspath
-		// (otherwise Gradle creates a circular task dependency).
-		compileClasspath += sourceSets.main.compileClasspath
-		runtimeClasspath = files()
-	}
-}
-
-configurations {
-	ipstubsImplementation.extendsFrom implementation
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'maven-publish'
 }
 
 version = project.mod_version
 group = project.maven_group
-archivesBaseName = project.archives_base_name
+base.archivesName = project.archives_base_name
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
+    withSourcesJar()
+}
 
 minecraft {
-	mappings channel: 'official', version: '1.20.1'
-
-	copyIdeResources = true
-
-	runs {
-		client {
-			workingDirectory project.file('run')
-			property 'forge.logging.markers', 'REGISTRIES'
-			property 'forge.logging.console.level', 'debug'
-			property 'mixin.env.remapRefMap', 'true'
-			property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-			mods {
-				mini_scaled {
-					source sourceSets.main
-					if (!useRealImmersivePortalsDeps) { source sourceSets.ipstubs }
-				}
-			}
-		}
-		server {
-			workingDirectory project.file('run')
-			property 'forge.logging.markers', 'REGISTRIES'
-			property 'forge.logging.console.level', 'debug'
-			property 'mixin.env.remapRefMap', 'true'
-			property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-			mods {
-				mini_scaled {
-					source sourceSets.main
-					if (!useRealImmersivePortalsDeps) { source sourceSets.ipstubs }
-				}
-			}
-		}
-		gameTestServer {
-			workingDirectory project.file('run')
-			property 'forge.logging.console.level', 'debug'
-			property 'mixin.env.remapRefMap', 'true'
-			property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-			mods {
-				mini_scaled {
-					source sourceSets.main
-					if (!useRealImmersivePortalsDeps) { source sourceSets.ipstubs }
-				}
-			}
-		}
-	}
+    mappings channel: 'official', version: minecraft_version
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            mods { mini_scaled { source sourceSets.main } }
+        }
+        client {}
+        server {}
+        gameTestServer { property 'forge.enabledGameTestNamespaces', 'mini_scaled' }
+    }
 }
 
 repositories {
-	mavenLocal()
-
-	maven { url 'https://jitpack.io' }
-
-	maven { url "https://maven.shedaniel.me/" }
-}
-
-// Exclude Fabric-specific artifacts from ALL configurations (including ForgeGradle's internal
-// __obfuscated config). The JitPack POM for ImmersivePortalsMod lists fabric-loader, fabric-api,
-// cloth-config-fabric and mixinextras-fabric as transitive runtime dependencies, but none of those
-// are available from the Forge Maven repositories and none are needed on a Forge class-path.
-configurations.configureEach {
-	exclude group: "net.fabricmc"
-	exclude group: "net.fabricmc.fabric-api"
-	exclude module: "cloth-config-fabric"
-	exclude module: "mixinextras-fabric"
+    mavenCentral()
+    ivy {
+        url = 'https://github.com/AuramMods/Optics/releases/download'
+        patternLayout { artifact 'v[revision]/[artifact]-[revision].[ext]' }
+        metadataSources { artifact() }
+        content { includeModule 'art.arcane', 'OpticsPortals' }
+    }
 }
 
 dependencies {
-	minecraft "net.minecraftforge:forge:${forge_version}"
-
-	// ImmersivePortals for Forge (Forge builds are expected in mavenLocal or another Maven repo)
-	// Default is to use compile-only stubs to keep builds self-contained.
-	if (useRealImmersivePortalsDeps) {
-		// ImmPTL 3.0.7 ships as a single "all" jar containing both qouteall.imm_ptl.*
-		// and qouteall.q_misc_util.* packages. Install it to local Maven as
-		// qouteall:immersive-portals-all:3.0.7 (see Dockerfile).
-		implementation fg.deobf('qouteall:immersive-portals-all:3.0.7')
-	}
-
-		implementation "me.shedaniel.cloth:cloth-config-forge:${cloth_config_version}"
-
-	annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
-
-	testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.0'
-	testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.0'
+    minecraft "net.minecraftforge:forge:${forge_version}"
+    implementation fg.deobf("art.arcane:OpticsPortals:${optics_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.0'
+    testImplementation 'org.mockito:mockito-core:5.12.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.0'
 }
 
 test {
-	useJUnitPlatform()
-	// The plain JUnit task runs without Forge's class transformer, which normally
-	// strips 'final' from methods like Entity.getBoundingBox(). When the real
-	// ImmPTL jar is on the classpath, Portal overrides that 'final' method and
-	// the JVM throws IncompatibleClassChangeError. Unit tests are pure-logic and
-	// pass correctly in stub mode (the default build). Integration testing with
-	// the real ImmPTL is done via runGameTestServer (which runs under Forge).
-	enabled = !useRealImmersivePortalsDeps
-	testLogging {
-		events 'failed'
-		exceptionFormat 'full'
-		showExceptions true
-		showCauses true
-		showStackTraces true
-	}
-}
-
-// When not using the real Immersive Portals deps, compile main sources against the stubs output.
-if (!useRealImmersivePortalsDeps) {
-	tasks.named('compileJava').configure {
-		dependsOn tasks.named('compileIpstubsJava')
-		classpath += files(sourceSets.ipstubs.output.classesDirs)
-	}
-	tasks.named('compileTestJava').configure {
-		dependsOn tasks.named('compileIpstubsJava')
-		classpath += files(sourceSets.ipstubs.output.classesDirs)
-	}
-	tasks.named('test').configure {
-		classpath += files(sourceSets.ipstubs.output.classesDirs)
-	}
-	// Also put stubs on the game-test server runtime so the mod loads without real ImmPTL.
-	// ForgeGradle creates the runGameTestServer task late, so use withType on JavaExec.
-	afterEvaluate {
-		tasks.withType(JavaExec).matching { it.name == 'runGameTestServer' }.configureEach {
-			dependsOn tasks.named('compileIpstubsJava')
-			classpath += files(sourceSets.ipstubs.output.classesDirs)
-		}
-	}
-}
-
-mixin {
-	add sourceSets.main, 'mini_scaled.refmap.json'
-	config 'mini_scaled.mixins.json'
+    useJUnitPlatform()
+    workingDir = file("$buildDir/test-world")
+    doFirst { workingDir.mkdirs() }
+    testLogging { exceptionFormat 'full' }
 }
 
 // Generate the empty 3×3×3 air structure template used by GameTest methods.
@@ -257,10 +141,10 @@ processResources {
 	// Using from() rather than sourceSets srcDir so sourcesJar is not affected.
 	from(generateTestStructures)
 	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-	inputs.property "version", project.version
+	inputs.properties version: project.version, optics: optics_version
 
 	filesMatching("META-INF/mods.toml") {
-		expand "version": project.version
+		expand version: project.version, optics: optics_version
 	}
 
 	// Exclude Fabric-specific files
@@ -272,20 +156,16 @@ tasks.withType(JavaCompile).configureEach {
 	it.options.release = 17
 }
 
-java {
-	withSourcesJar()
-}
-
 jar {
+	finalizedBy 'reobfJar'
 	manifest {
 		attributes([
 			'Specification-Title'     : 'mini_scaled',
 			'Specification-Vendor'    : 'qouteall',
 			'Specification-Version'   : '1',
 			'Implementation-Title'    : project.name,
-			'Implementation-Version'  : project.jar.archiveVersion,
-			'Implementation-Vendor'   : 'qouteall',
-			'MixinConfigs'            : 'mini_scaled.mixins.json'
+			'Implementation-Version'  : project.version,
+			'Implementation-Vendor'   : 'AuramMods'
 		])
 	}
 }

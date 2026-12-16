@@ -1,0 +1,11 @@
+{
+  "type": "mini_scaled:void_dim_type",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:the_void",
+      "structure_overrides": [],
+      "layers": [{"height": 1, "block": "minecraft:air"}]
+    }
+  }
+}

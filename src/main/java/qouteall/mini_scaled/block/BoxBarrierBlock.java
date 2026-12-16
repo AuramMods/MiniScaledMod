@@ -1,74 +1,40 @@
 package qouteall.mini_scaled.block;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.RenderShape;
-import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.GlassBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.shapes.CollisionContext;
-import net.minecraft.world.phys.shapes.Shapes;
-import net.minecraft.world.phys.shapes.VoxelShape;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.api.distmarker.OnlyIn;
-import qouteall.imm_ptl.core.IPGlobal;
-import qouteall.mini_scaled.ClientScaleBoxInteractionControl;
-import qouteall.q_misc_util.my_util.MyTaskList;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.PushReaction;
+import net.minecraft.world.phys.BlockHitResult;
+import qouteall.mini_scaled.ScaleBoxTravel;
 
-public class BoxBarrierBlock extends Block {
-    public static final BoxBarrierBlock instance = new BoxBarrierBlock(
-        BlockBehaviour.Properties.of()
-            .strength(-1.0F, 3600000.0F)
-            .noLootTable().noOcclusion()
-            .noCollission()
-    );
-    
-    public static void init() {
-        // Registration is handled by MiniScaledRegistries via DeferredRegister.
+public final class BoxBarrierBlock extends GlassBlock {
+    public BoxBarrierBlock() {
+        super(Properties.of().strength(-1, 3600000).pushReaction(PushReaction.BLOCK).noOcclusion().noLootTable());
     }
-    
-    public BoxBarrierBlock(Properties settings) {
-        super(settings);
-    }
-    
-    public boolean propagatesSkylightDown(BlockState state, BlockGetter world, BlockPos pos) {
-        return true;
-    }
-    
-    public RenderShape getRenderShape(BlockState state) {
-        return RenderShape.INVISIBLE;
-    }
-    
-    @OnlyIn(Dist.CLIENT)
-    public float getShadeBrightness(BlockState state, BlockGetter world, BlockPos pos) {
-        return 1.0F;
-    }
-    
+
     @Override
-    public VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
-        if (world instanceof Level world1) {
-            if (world1.isClientSide()) {
-                if (ClientScaleBoxInteractionControl.canInteractInsideScaleBox()) {
-                    return Shapes.empty();
-                }
-            }
-        }
-        
-        return Shapes.block();
+    public boolean canEntityDestroy(BlockState state, BlockGetter level, BlockPos pos, Entity entity) {
+        return false;
     }
-    
-    // cannot be broken by creative mode player
+
     @Override
-    public void playerWillDestroy(Level world, BlockPos pos, BlockState state, Player player){
-        super.playerWillDestroy(world, pos, state, player);
-        if (!player.level().isClientSide()) {
-            IPGlobal.serverTaskList.addTask(MyTaskList.oneShotTask(() -> {
-                world.setBlockAndUpdate(pos, state);
-                player.displayClientMessage(Component.translatable("mini_scaled.cannot_break_barrier"), true);
-            }));
-        }
+    public boolean onDestroyedByPlayer(BlockState state, Level level, BlockPos pos, Player player, boolean harvest, FluidState fluid) {
+        return false;
+    }
+
+    @Override
+    public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        if (level.dimension() != ScaleBoxTravel.POCKETS || hand != InteractionHand.MAIN_HAND
+            || !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty()) return InteractionResult.PASS;
+        if (player instanceof ServerPlayer serverPlayer) ScaleBoxTravel.exit(serverPlayer);
+        return InteractionResult.sidedSuccess(level.isClientSide);
     }
 }

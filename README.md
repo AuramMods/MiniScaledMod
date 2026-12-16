@@ -1,89 +1,22 @@
-## MiniScaled Mod (Unofficial Forge Port)
+# MiniScaled for Auram
 
-An unofficial Forge 1.20.1 port of the [MiniScaled Fabric mod](https://github.com/qouteall/MiniScaledMod) that provides easy-usable scale boxes using [Immersive Portals](https://github.com/iPortalTeam/ImmersivePortalsModForNeo) functionality. You can enter the scale box seamlessly without loading screen.
+This Forge fork of [MiniScaled](https://github.com/qouteall/MiniScaledMod) builds on [Exouxas's port](https://github.com/Exouxas/MiniScaledMod-UnofficialForgePort). It uses [Optics Portals](https://github.com/AuramMods/Optics/releases/tag/v0.1.18) instead of Immersive Portals. Install MiniScaled and Optics Portals on both client and server. Target: Minecraft Java 1.20.1, Forge 47.4.10, Java 17, Optics Portals 0.1.18.
 
-![miniscaled1.png](https://i.loli.net/2021/09/30/J9bBF82tRu5yIkW.png)
+## Build a miniature
 
-### How to use
+1. Make the twelve edges of a cube from one color of stained glass. Count the corners in the edge length: 4, 8, 16 or 32 blocks. Use a netherite ingot on any edge. The frame becomes an entrance and a wand. Anything inside the frame stays where it is. In Creative, find the items under Tools & Utilities.
+2. Place the entrance. Use it without the wand to enter an empty, full-size build space. Only the owner can enter. Entrances with the same owner, size and color share one build. Breaking and replacing the entrance keeps the build.
+3. Build normally. Use the wand to return, or tap the outer glass with both hands empty. The backup command is `/miniscaled exit`. No custom key bindings are needed. Leave room to stand when you come back.
+4. The entrance shows the build at 1:4, 1:8, 1:16 or 1:32. The server checks for edits once a second while you are inside and refreshes on exit. To refresh manually, use the wand on the entrance from outside.
 
-[Check the Wiki](https://qouteall.fun/immptl/wiki/MiniScaled.html)
+## Rendering and compatibility
 
-### Runtime Requirements
+The pocket is a normal server dimension. Clients receive a palette of block states, not a second world or its block entity data. Optics transforms the vertices of baked block models into one block. The miniature renders in the ordinary chunk layers alongside nearby terrain. An empty box displays a glass outline.
 
-These mods must be present in your `mods/` folder to run:
+Travel uses Minecraft's dimension change, not seamless portal traversal. The miniature is a preview, not an interactive viewport. Entities, fluids, block entity animations and models requiring live world data are not reproduced. The preview uses local lighting and default tints. To bound mesh memory, a preview exceeding 32,768 quads falls back to the glass outline. The build itself is unaffected.
 
-| Mod | Required Version |
-|---|---|
-| Minecraft | 1.20.1 |
-| Forge | 47.2.0+ |
-| [Immersive Portals (Forge)](https://github.com/iPortalTeam/ImmersivePortalsModForNeo) | **6.0.x or newer** (versions from qouteall's original 3.x repo are NOT compatible — see note below) |
-| [Cloth Config (Forge)](https://github.com/shedaniel/cloth-config) | 11.1.106+ |
+This version uses a new pocket dimension and save index. It does not migrate old Immersive Portals worlds or support the old portal management screens, multi-block entrances, nesting, or gravity changes. Back up older worlds before switching. Touch controls use the Java client's normal Use action, not a Bedrock add-on.
 
-> **⚠️ ImmersivePortals version note:** This mod targets [iPortalTeam/ImmersivePortalsModForNeo](https://github.com/iPortalTeam/ImmersivePortalsModForNeo) (version 6.0.x+), which uses a `PortalRenderingPredicateEvent` on the NeoForge/Forge event bus to filter portal rendering. The original qouteall ImmersivePortals 3.x releases (e.g. `immersive-portals-3.0.7-all.jar`) are from a **different repo** and are **not compatible**.
+## Development
 
----
-
-### Building
-
-This mod can be built in two modes:
-
-1) **Self-contained build (default)**: uses compile-only API stubs for Immersive Portals + q_misc_util. This is enough for CI-style compilation/jar output, but you still need the real Immersive Portals (Forge) mod to run.
-2) **Real dependency build**: uses the actual Immersive Portals (Forge) + q_misc_util artifacts from Maven (typically `mavenLocal`).
-
-**Real dependency build requirements (must be in local Maven, `~/.m2/`):**
-
-| Dependency | Group:Artifact:Version |
-|---|---|
-| Immersive Portals Core | `qouteall:imm_ptl_core:<version>` (iPortalTeam 6.0.x build) |
-| Immersive Portals Misc Utils | `qouteall:q_misc_util:<version>` (iPortalTeam 6.0.x build) |
-
-These must be **iPortalTeam's NeoForge builds** of ImmersivePortals installed into your local Maven repository
-(`mvn install` or `./gradlew publishToMavenLocal` from [iPortalTeam/ImmersivePortalsModForNeo](https://github.com/iPortalTeam/ImmersivePortalsModForNeo)).
-
-**Public Maven dependencies** (downloaded automatically):
-- Forge 1.20.1-47.2.0+ (from `https://maven.minecraftforge.net`)
-- Cloth Config Forge 11.1.106+ (from `https://maven.shedaniel.me/`)
-
-**Build steps:**
-
-```bash
-# Option A (default): self-contained build (compiles against stubs)
-./gradlew build
-
-# Option B: build against the real ImmersivePortals Forge artifacts
-# 1. Install ImmersivePortals Forge to local Maven first (see above)
-# 2. Build with the flag enabled
-./gradlew build -PuseRealImmersivePortalsDeps=true
-
-# Output JAR is in build/libs/
-```
-
-**Run in development:**
-
-```bash
-# Run Minecraft client
-./gradlew runClient
-
-# Run Minecraft server
-./gradlew runServer
-```
-
-### Changes from original Fabric mod
-
-This port replaces Fabric-specific APIs with Forge equivalents:
-
-- `@ModInitializer` → `@Mod` constructor with `FMLJavaModLoadingContext`
-- `@ClientModInitializer` → `FMLClientSetupEvent` + `EntityRenderersEvent.RegisterRenderers`
-- `FabricEntityTypeBuilder` → `EntityType.Builder` via Forge `DeferredRegister`
-- `FabricBlockEntityTypeBuilder` → `BlockEntityType.Builder` via Forge `DeferredRegister`
-- `UseBlockCallback.EVENT` → `PlayerInteractEvent.RightClickBlock`
-- `ClientTickEvents.END_CLIENT_TICK` → `TickEvent.ClientTickEvent`
-- `ServerTickEvents.END_SERVER_TICK` → `TickEvent.ServerTickEvent`
-- `ItemGroupEvents.modifyEntriesEvent` → `BuildCreativeModeTabContentsEvent`
-- `CommandRegistrationCallback` → `RegisterCommandsEvent`
-- `ServerLifecycleEvents.SERVER_STARTED` → `ServerStartedEvent`
-- `EntityRendererRegistry` → `EntityRenderersEvent.RegisterRenderers`
-- `ModMenuApi` (config screen) → `ConfigScreenHandler.ConfigScreenFactory`
-- `@Environment(EnvType.CLIENT)` → `@OnlyIn(Dist.CLIENT)`
-- All block/item/entity registrations via `DeferredRegister`
-
+Run `./gradlew clean build` with JDK 17 for the reobfuscated jar and headless tests. Gradle resolves the Optics release directly. The transform adapter uses the relocated Optics math classes in that jar. Check those classes when upgrading Optics. For Forge integration testing in a disposable world, run `./gradlew runGameTestServer`.

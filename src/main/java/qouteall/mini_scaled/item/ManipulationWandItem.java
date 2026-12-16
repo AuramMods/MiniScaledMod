@@ -1,6 +1,5 @@
 package qouteall.mini_scaled.item;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -9,92 +8,34 @@ import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
-import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import qouteall.mini_scaled.ScaleBoxRecord;
-import qouteall.mini_scaled.block.ScaleBoxPlaceholderBlock;
-import qouteall.mini_scaled.block.ScaleBoxPlaceholderBlockEntity;
-import qouteall.mini_scaled.gui.ScaleBoxGuiManager;
+import qouteall.mini_scaled.ScaleBoxTravel;
 
-import java.util.Objects;
-import java.util.function.Consumer;
+import java.util.List;
 
-public class ManipulationWandItem extends Item {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ManipulationWandItem.class);
-    
-    public static final ManipulationWandItem instance = new ManipulationWandItem(new Item.Properties());
-    
-    public static void init() {
-        // Registration is handled by MiniScaledRegistries via DeferredRegister.
+public final class ManipulationWandItem extends Item {
+    public ManipulationWandItem() {
+        super(new Properties().stacksTo(1));
     }
-    
-    public ManipulationWandItem(Properties properties) {
-        super(properties);
-    }
-    
-    public static void registerCreativeInventory(Consumer<ItemStack> func) {
-        ItemStack itemStack = new ItemStack(instance);
-        func.accept(itemStack);
-    }
-    
+
     @Override
-    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand usedHand) {
-        ItemStack itemStack = player.getItemInHand(usedHand);
-        
-        if (level.isClientSide()) {
-            return new InteractionResultHolder<>(InteractionResult.SUCCESS, itemStack);
-        }
-        
-        ScaleBoxGuiManager.get(player.getServer()).openGui(((ServerPlayer) player), null);
-        
-        return new InteractionResultHolder<>(InteractionResult.SUCCESS, itemStack);
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        ItemStack stack = player.getItemInHand(hand);
+        if (level.dimension() != ScaleBoxTravel.POCKETS) return InteractionResultHolder.pass(stack);
+        if (player instanceof ServerPlayer serverPlayer) ScaleBoxTravel.exit(serverPlayer);
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
-    
+
     @Override
-    public InteractionResult useOn(UseOnContext context) {
-        Level world = context.getLevel();
-        if (world.isClientSide()) {
-            return InteractionResult.SUCCESS;
-        }
-        
-        Player player = context.getPlayer();
-        
-        if (player == null) {
-            return InteractionResult.FAIL;
-        }
-        
-        @Nullable ScaleBoxRecord.Entry entry = null;
-        
-        BlockPos clickedPos = context.getClickedPos();
-        BlockState blockState = world.getBlockState(clickedPos);
-        if (blockState.getBlock() == ScaleBoxPlaceholderBlock.instance) {
-            BlockEntity blockEntity = world.getBlockEntity(clickedPos);
-            
-            if (blockEntity instanceof ScaleBoxPlaceholderBlockEntity placeholderBlockEntity) {
-                int boxId = placeholderBlockEntity.boxId;
-                ScaleBoxRecord scaleBoxRecord = ScaleBoxRecord.get();
-                ScaleBoxRecord.Entry theEntry = scaleBoxRecord.getEntryById(boxId);
-                if (theEntry != null && Objects.equals(theEntry.ownerId, player.getUUID())) {
-                    entry = theEntry;
-                }
-            }
-        }
-        
-        ScaleBoxGuiManager.get(player.getServer()).openGui(
-            ((ServerPlayer) player),
-            entry == null ? null : entry.id
-        );
-        
-        return InteractionResult.FAIL;
+    public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context) {
+        if (context.getPlayer() == null) return InteractionResult.PASS;
+        return use(context.getLevel(), context.getPlayer(), context.getHand()).getResult();
     }
-    
+
     @Override
-    public Component getName(ItemStack stack) {
-        return Component.translatable("item.mini_scaled.manipulation_wand");
+    public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag) {
+        tooltip.add(Component.translatable("mini_scaled.wand"));
     }
 }
