@@ -56,9 +56,10 @@ public final class ScaleBoxPlaceholderBlock extends BaseEntityBlock {
 
     @Override
     public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
-        if (placer instanceof ServerPlayer player && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host) {
-            host.bind(new BoxKey(player.getUUID(), ScaleBoxEntranceItem.size(stack), ScaleBoxEntranceItem.color(stack)),
-                player.getGameProfile().getName());
+        if (placer instanceof ServerPlayer player && stack.getItem() instanceof ScaleBoxEntranceItem
+            && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host) {
+            var variant = ScaleBoxEntranceItem.variant(stack);
+            host.bind(new BoxKey(player.getUUID(), variant.size(), variant.color()), player.getGameProfile().getName());
         }
     }
 

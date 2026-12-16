@@ -16,6 +16,7 @@ import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import qouteall.mini_scaled.BoxKey;
+import qouteall.mini_scaled.BoxVariant;
 import qouteall.mini_scaled.MiniScaledModInitializer;
 import qouteall.mini_scaled.MiniScaledRegistries;
 import qouteall.mini_scaled.ScaleBoxEntranceCreation;
@@ -35,7 +36,7 @@ public final class MiniScaledGameTests {
         for (int size : ScaleBoxGeneration.SCALES) {
             for (DyeColor color : DyeColor.values()) {
                 ItemStack entrance = ScaleBoxEntranceItem.create(size, color);
-                helper.assertTrue(ScaleBoxEntranceItem.size(entrance) == size && ScaleBoxEntranceItem.color(entrance) == color,
+                helper.assertTrue(!entrance.hasTag() && ScaleBoxEntranceItem.variant(entrance).equals(new BoxVariant(size, color)),
                     "Wrong entrance variant");
             }
         }
@@ -83,7 +84,7 @@ public final class MiniScaledGameTests {
         helper.assertTrue(event.isCanceled(), "Frame was not recognized");
         helper.assertTrue(level.getBlockState(interior).is(Blocks.OAK_LOG), "Crafting changed the interior");
         helper.assertTrue(frame.offsets().stream().allMatch(edge -> level.isEmptyBlock(base.offset(edge))), "Incomplete frame removal");
-        helper.assertTrue(player.getInventory().countItem(MiniScaledRegistries.ENTRANCE.get()) == 1, "Missing entrance");
+        helper.assertTrue(player.getInventory().countItem(MiniScaledRegistries.entrance(new BoxVariant(4, DyeColor.PINK))) == 1, "Missing entrance");
         helper.assertTrue(player.getInventory().countItem(MiniScaledRegistries.WAND.get()) == 1, "Missing wand");
         helper.succeed();
     }

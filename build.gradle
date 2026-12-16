@@ -6,6 +6,7 @@ plugins {
 version = project.mod_version
 group = project.maven_group
 base.archivesName = project.archives_base_name
+apply from: 'gradle/scale-boxes.gradle'
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(17)
@@ -137,6 +138,7 @@ task generateTestStructures {
 }
 
 processResources {
+    from(generateScaleBoxes)
 	// Include the generated empty structure template for GameTest.
 	// Using from() rather than sourceSets srcDir so sourcesJar is not affected.
 	from(generateTestStructures)

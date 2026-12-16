@@ -6,6 +6,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.jetbrains.annotations.Nullable;
 
@@ -14,6 +15,7 @@ import java.util.Map;
 
 public final class ScaleBoxRecord extends SavedData {
     private final Map<BoxKey, Entry> boxes = new HashMap<>();
+    private final Map<BoxKey, BoxPreview> previews = new HashMap<>();
     private int nextId = 1;
 
     public record Entry(int id, BoxSnapshot snapshot) {
@@ -32,6 +34,19 @@ public final class ScaleBoxRecord extends SavedData {
         return boxes.get(key);
     }
 
+    @Nullable
+    public BoxPreview preview(BoxKey key) {
+        return previews.computeIfAbsent(key, root -> BoxPreview.collect(this, root));
+    }
+
+    @Nullable
+    public BoxKey containing(BlockPos pos) {
+        for (var box : boxes.entrySet()) {
+            if (ScaleBoxGeneration.contains(box.getValue().origin(), box.getKey().size(), pos)) return box.getKey();
+        }
+        return null;
+    }
+
     public Entry open(ServerLevel pockets, BoxKey key) {
         Entry existing = find(key);
         if (existing != null) return existing;
@@ -40,16 +55,18 @@ public final class ScaleBoxRecord extends SavedData {
         ScaleBoxGeneration.enclose(pockets, origin, key.size());
         Entry entry = new Entry(id, BoxSnapshot.capture(pockets, origin, key.size(), null));
         boxes.put(key, entry);
+        previews.clear();
         setDirty();
         return entry;
     }
 
-    public void refresh(ServerLevel pockets, BoxKey key) {
+    public void refresh(BlockGetter pockets, BoxKey key) {
         Entry entry = find(key);
         if (entry == null) return;
         BoxSnapshot updated = BoxSnapshot.capture(pockets, entry.origin(), key.size(), entry.snapshot());
         if (updated != entry.snapshot()) {
             boxes.put(key, new Entry(entry.id(), updated));
+            previews.clear();
             setDirty();
         }
     }

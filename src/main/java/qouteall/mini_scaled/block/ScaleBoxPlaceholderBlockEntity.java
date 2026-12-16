@@ -11,15 +11,18 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.client.model.data.ModelData;
 import net.minecraftforge.client.model.data.ModelProperty;
 import qouteall.mini_scaled.BoxKey;
-import qouteall.mini_scaled.BoxSnapshot;
+import qouteall.mini_scaled.BoxPreview;
 import qouteall.mini_scaled.MiniScaledRegistries;
 import qouteall.mini_scaled.ScaleBoxRecord;
+import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
+
+import java.util.Objects;
 
 public final class ScaleBoxPlaceholderBlockEntity extends BlockEntity {
-    public static final ModelProperty<BoxSnapshot> PREVIEW = new ModelProperty<>();
+    public static final ModelProperty<BoxPreview> PREVIEW = new ModelProperty<>();
     private BoxKey key;
     private String ownerName = "";
-    private BoxSnapshot preview;
+    private BoxPreview preview;
 
     public ScaleBoxPlaceholderBlockEntity(BlockPos pos, BlockState state) {
         super(MiniScaledRegistries.HOST_TYPE.get(), pos, state);
@@ -45,7 +48,8 @@ public final class ScaleBoxPlaceholderBlockEntity extends BlockEntity {
     }
 
     public ItemStack asItem() {
-        ItemStack stack = new ItemStack(MiniScaledRegistries.ENTRANCE.get());
+        if (key == null) return getBlockState().getBlock().asItem().getDefaultInstance();
+        ItemStack stack = ScaleBoxEntranceItem.create(key.size(), key.color());
         stack.setTag(identity());
         return stack;
     }
@@ -63,14 +67,13 @@ public final class ScaleBoxPlaceholderBlockEntity extends BlockEntity {
 
     private void updatePreview() {
         if (key == null || !(level instanceof ServerLevel serverLevel)) return;
-        ScaleBoxRecord.Entry entry = ScaleBoxRecord.get(serverLevel.getServer()).find(key);
-        preview = entry == null ? null : entry.snapshot();
+        preview = ScaleBoxRecord.get(serverLevel.getServer()).preview(key);
     }
 
     public void sync() {
-        BoxSnapshot old = preview;
+        BoxPreview old = preview;
         updatePreview();
-        if (preview != old) notifyClients();
+        if (!Objects.equals(preview, old)) notifyClients();
     }
 
     private void notifyClients() {
@@ -88,7 +91,7 @@ public final class ScaleBoxPlaceholderBlockEntity extends BlockEntity {
         super.load(tag);
         key = BoxKey.read(tag);
         ownerName = tag.getString("ownerNameCache");
-        preview = key != null && tag.contains("preview") ? BoxSnapshot.decode(key.size(), tag.getCompound("preview"), true) : null;
+        preview = key != null && tag.contains("preview") ? BoxPreview.decode(key, tag.getCompound("preview")) : null;
         if (level != null && level.isClientSide) {
             requestModelDataUpdate();
             notifyClients();
@@ -98,7 +101,7 @@ public final class ScaleBoxPlaceholderBlockEntity extends BlockEntity {
     @Override
     public CompoundTag getUpdateTag() {
         CompoundTag tag = identity();
-        if (preview != null) tag.put("preview", preview.encode(true));
+        if (preview != null) tag.put("preview", preview.encode());
         return tag;
     }
 

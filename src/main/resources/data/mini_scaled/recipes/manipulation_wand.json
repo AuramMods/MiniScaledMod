@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": ["  E", " M ", "S  "],
+  "key": {
+    "E": { "item": "minecraft:ender_eye" },
+    "M": { "tag": "mini_scaled:arcane_gems" },
+    "S": { "item": "minecraft:stick" }
+  },
+  "result": { "item": "mini_scaled:manipulation_wand" }
+}

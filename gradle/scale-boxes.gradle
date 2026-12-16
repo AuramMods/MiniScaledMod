@@ -1,0 +1,65 @@
+import groovy.json.JsonOutput
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+
+tasks.register('generateScaleBoxes') {
+    def output = layout.buildDirectory.dir('generated/scale-boxes')
+    outputs.dir(output)
+    doLast {
+        def root = output.get().asFile
+        delete(root)
+        def writeJson = { String resource, Map contents ->
+            def target = new File(root, resource + '.json')
+            target.parentFile.mkdirs()
+            target.setText(JsonOutput.prettyPrint(JsonOutput.toJson(contents)) + '\n', 'UTF-8')
+        }
+        def colors = 'white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black'.split(' ')
+        def tiers = [4: 'iron_ingot', 8: 'gold_ingot', 16: 'diamond', 32: 'netherite_scrap']
+        def recipes = ['mini_scaled:manipulation_wand']
+        tiers.each { size, material ->
+            writeBadge(root, size.toString())
+            colors.each { color ->
+                def name = "${color}_scale_box_${size}"
+                recipes.add("mini_scaled:${name}")
+                writeJson("assets/mini_scaled/models/item/${name}", [
+                    parent: 'minecraft:item/generated',
+                    textures: [layer0: 'mini_scaled:item/scale_box_item', layer1: "mini_scaled:item/size_${size}"]
+                ])
+                writeJson("data/mini_scaled/recipes/${name}", [
+                    type: 'minecraft:crafting_shaped', category: 'misc', group: "mini_scaled:scale_box_${size}",
+                    pattern: ['GTG', 'MEM', 'GTG'],
+                    key: [G: [item: "minecraft:${color}_stained_glass"], T: [item: "minecraft:${material}"],
+                          M: [tag: 'mini_scaled:arcane_gems'], E: [item: 'minecraft:ender_eye']],
+                    result: [item: "mini_scaled:${name}"]
+                ])
+            }
+        }
+        writeJson('data/mini_scaled/advancements/recipes/scale_boxes', [
+            parent: 'minecraft:recipes/root',
+            criteria: [has_eye: [trigger: 'minecraft:inventory_changed', conditions: [items: [[items: ['minecraft:ender_eye']]]]]],
+            rewards: [recipes: recipes]
+        ])
+    }
+}
+
+def writeBadge(File root, String label) {
+    def digits = ['1': [2, 6, 2, 2, 7], '2': [7, 1, 7, 4, 7], '3': [7, 1, 7, 1, 7],
+                  '4': [5, 5, 7, 1, 1], '6': [7, 4, 7, 5, 7], '8': [7, 5, 7, 5, 7]]
+    def image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB)
+    def brush = image.createGraphics()
+    int left = 30 - (label.length() * 8 - 2)
+    brush.color = new java.awt.Color(26, 16, 46)
+    brush.fillRect(left - 2, 18, 34 - left, 14)
+    brush.color = java.awt.Color.WHITE
+    label.toList().eachWithIndex { digit, index ->
+        digits[digit].eachWithIndex { bits, row ->
+            3.times { column ->
+                if (bits & (4 >> column)) brush.fillRect(left + index * 8 + column * 2, 20 + row * 2, 2, 2)
+            }
+        }
+    }
+    brush.dispose()
+    def target = new File(root, "assets/mini_scaled/textures/item/size_${label}.png")
+    target.parentFile.mkdirs()
+    ImageIO.write(image, 'png', target)
+}

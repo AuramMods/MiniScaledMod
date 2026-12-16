@@ -1,0 +1,6 @@
+{
+  "values": [
+    { "id": "ars_nouveau:source_gem", "required": false },
+    "minecraft:amethyst_shard"
+  ]
+}

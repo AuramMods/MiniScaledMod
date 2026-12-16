@@ -5,6 +5,7 @@ import com.mojang.serialization.JsonOps;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -19,10 +20,14 @@ import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraftforge.network.NetworkHooks;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.GameData;
+import net.minecraftforge.registries.TestRegistration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -30,7 +35,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.*;
 
 public class BoxSnapshotTest {
     @BeforeAll
@@ -40,6 +45,14 @@ public class BoxSnapshotTest {
         try (var network = mockStatic(NetworkHooks.class)) {
             Bootstrap.bootStrap();
         }
+        var bus = mock(IEventBus.class);
+        var listeners = new ArrayList<DeferredRegister.EventDispatcher>();
+        doAnswer(call -> listeners.add(call.getArgument(0))).when(bus).register(any());
+        MiniScaledRegistries.register(bus);
+        TestRegistration.post(listeners, Registries.BLOCK);
+        TestRegistration.post(listeners, Registries.ITEM);
+        TestRegistration.post(listeners, Registries.BLOCK_ENTITY_TYPE);
+        TestRegistration.post(listeners, Registries.CREATIVE_MODE_TAB);
         for (var block : BuiltInRegistries.BLOCK) {
             for (var state : block.getStateDefinition().getPossibleStates()) {
                 GameData.getBlockStateIDMap().add(state);
@@ -65,10 +78,11 @@ public class BoxSnapshotTest {
         }
     }
 
-    private static final class BlocksView implements BlockGetter {
-        final Map<BlockPos, BlockState> states = new HashMap<>();
+    public static final class BlocksView implements BlockGetter {
+        public final Map<BlockPos, BlockState> states = new HashMap<>();
+        public final Map<BlockPos, BlockEntity> entities = new HashMap<>();
         public BlockState getBlockState(BlockPos pos) { return states.getOrDefault(pos, Blocks.AIR.defaultBlockState()); }
-        public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+        public BlockEntity getBlockEntity(BlockPos pos) { return entities.get(pos); }
         public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
         public int getHeight() { return 256; }
         public int getMinBuildHeight() { return 0; }

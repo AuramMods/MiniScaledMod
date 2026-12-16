@@ -11,6 +11,10 @@ public record BoxKey(UUID owner, int size, DyeColor color) {
         if (!ScaleBoxGeneration.isValidScale(size)) throw new IllegalArgumentException("Invalid scale: " + size);
     }
 
+    int volume() {
+        return size * size * size;
+    }
+
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putUUID("ownerId", owner);
