@@ -49,6 +49,10 @@ public final class BoxSnapshot {
         return entrances.values();
     }
 
+    boolean references(BoxKey key) {
+        return entrances.containsValue(key);
+    }
+
     public static BoxSnapshot capture(BlockGetter level, BlockPos origin, int size, BoxSnapshot previous) {
         BlockState[] cells = previous == null ? new BlockState[size * size * size] : previous.cells;
         Map<Integer, BoxKey> entrances = new HashMap<>();
@@ -59,7 +63,7 @@ public final class BoxSnapshot {
                 for (int column = 0; column < size; column++) {
                     BlockState state = level.getBlockState(cursor.setWithOffset(origin, column, row, depth));
                     if (state.getBlock() instanceof ScaleBoxPlaceholderBlock && level.getBlockEntity(cursor) instanceof ScaleBoxPlaceholderBlockEntity host
-                        && host.key() != null) entrances.put(index, host.key());
+                        && host.previewKey() != null) entrances.put(index, host.previewKey());
                     if (state != cells[index]) {
                         if (previous != null && cells == previous.cells) cells = cells.clone();
                         cells[index] = state;

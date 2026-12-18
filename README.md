@@ -18,10 +18,22 @@ For the wand, place a stick at bottom left, a gem in the center and an Eye of En
 
 ## Build a miniature
 
-1. Place the box, then right-click or tap **Use** on the glass without the wand. Only the owner can use the entrance. Breaking and replacing it keeps the build.
-2. Build normally. To start a different build inside this one, place and enter another color or size. The same owner, color and size always link to the same build, even inside itself.
+1. Place a blank, then right-click or tap **Use** on the glass without the wand. Every blank creates an independent world. Color is cosmetic and size stays fixed. Two cyan 1:16 boxes can hold completely different builds.
+2. Mine it in survival to get the world item. Pass it through a chest, drop it or hand it to another player. Anyone with normal permission to interact can place, enter, refresh or mine it. Picking up or destroying an entrance sends players in it and its nested boxes back to the removal site, including on their next login. A ship move is not a pickup.
 3. Use the wand, tap the glass boundary with both hands empty or run `/miniscaled exit` to go back one level. Leave room to stand. A completely blocked parent is skipped. You can stack up to 32 return points.
 4. The server checks for edits once a second while you are inside and refreshes on exit. Use the wand on the entrance from outside to refresh manually. A linked Optics portal can also take you into a pocket. For mismatched door sizes, walk through the center so you fit through the narrower opening.
+
+## Saves and recovery
+
+**Back up the entire save with the server stopped before upgrading.** Restore the whole backup to downgrade. Do not roll back just the player files, the overworld's `data/mini_scaled_pockets.dat` or `dimensions/mini_scaled/pockets`. The registry and the real builds must travel together. A world item is a single-use reference in this save, not an export of the blocks or inventories.
+
+Old rooms keep their 512-grid coordinates. New rooms reserve a 2,048-block grid on the negative X side of the same `mini_scaled:pockets` dimension. The walls are built on first entry. Loading a chunk does not claim a legacy build. Use or mine the old entrance you want to keep first, or place its tagged item. The first claim wins. Other old entrances start blank. The old owner, color and size only identify a legacy record during conversion. Nested legacy entrances can be claimed inside their parents.
+
+Pick-block produces a blank. A copied modern ticket is not a backup: only the first successful placement works, even after a restart. Each pickup invalidates older copies. Creative destruction, suppressed drops and lost items do not delete builds. Level-2 operators can run:
+
+- `/miniscaled list` to find IDs, interior coordinates and placement state, including unclaimed builds.
+- `/miniscaled locate <uuid>` to inspect a placement, ship/local coordinates or a last-known item observation. An inventory observation is not proof of custody. Automation or unloaded containers can leave it unknown or stale.
+- `/miniscaled recover <uuid>` as a player to revoke all prior tickets and receive one replacement. This also claims an unclaimed legacy build. A recorded placement must first be loaded and verified missing, or mined normally. Check the original site after an interrupted save. Recovery does not clone the build.
 
 ## Rendering and compatibility
 

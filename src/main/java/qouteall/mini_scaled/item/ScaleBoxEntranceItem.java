@@ -1,6 +1,7 @@
 package qouteall.mini_scaled.item;
 
-import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.BlockItem;
@@ -12,7 +13,8 @@ import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import org.jetbrains.annotations.Nullable;
-import qouteall.mini_scaled.BoxKey;
+import qouteall.mini_scaled.BoxAnchor;
+import qouteall.mini_scaled.ScaleBoxRecord;
 import qouteall.mini_scaled.BoxVariant;
 import qouteall.mini_scaled.MiniScaledRegistries;
 import qouteall.mini_scaled.ScaleBoxGeneration;
@@ -53,15 +55,19 @@ public final class ScaleBoxEntranceItem extends BlockItem {
         if (context.getPlayer() == null || !ScaleBoxGeneration.isValidScale(variant(context.getItemInHand()).size())) {
             return InteractionResult.FAIL;
         }
-        CompoundTag tag = context.getItemInHand().getTag();
-        if (tag != null && tag.contains("ownerId")) {
-            BoxKey key = BoxKey.read(tag);
-            if (key == null || !key.owner().equals(context.getPlayer().getUUID())) {
-                context.getPlayer().displayClientMessage(Component.translatable("mini_scaled.access_denied"), true);
-                return InteractionResult.FAIL;
-            }
+        if (context.getLevel() instanceof ServerLevel level && !ScaleBoxRecord.get(level.getServer())
+            .canPlace(context.getItemInHand(), BoxAnchor.at(level, context.getClickedPos()))) {
+            context.getPlayer().displayClientMessage(Component.translatable("mini_scaled.invalid"), true);
+            return InteractionResult.FAIL;
         }
         return super.place(context);
+    }
+
+    @Override
+    public void inventoryTick(ItemStack stack, Level level, Entity holder, int slot, boolean selected) {
+        if (level instanceof ServerLevel server && holder.tickCount % 20 == 0 && stack.hasTag()) {
+            ScaleBoxRecord.get(server.getServer()).observe(stack, holder.getName().getString() + (selected ? " (hand)" : " (inventory)"));
+        }
     }
 
     @Override
@@ -73,9 +79,8 @@ public final class ScaleBoxEntranceItem extends BlockItem {
     @Override
     public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag) {
         tooltip.add(Component.translatable("mini_scaled.place"));
-        tooltip.add(Component.translatable("mini_scaled.shared"));
-        if (stack.hasTag() && stack.getTag().contains("ownerNameCache")) {
-            tooltip.add(Component.translatable("mini_scaled.owner", stack.getTag().getString("ownerNameCache")));
-        }
+        var tag = stack.getTag();
+        if (tag != null && tag.hasUUID("instance")) tooltip.add(Component.translatable("mini_scaled.instance", tag.getUUID("instance")));
+        else tooltip.add(Component.translatable(tag != null && tag.hasUUID("ownerId") ? "mini_scaled.legacy" : "mini_scaled.blank"));
     }
 }

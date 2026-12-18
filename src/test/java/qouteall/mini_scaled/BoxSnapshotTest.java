@@ -119,7 +119,7 @@ public class BoxSnapshotTest {
     }
 
     @Test
-    void savedDataKeepsOwnershipAndPreviewAcrossReloads() {
+    void savedDataKeepsIdentityAndPreviewAcrossReloads() {
         var key = new BoxKey(UUID.randomUUID(), 4, DyeColor.CYAN);
         CompoundTag entry = key.save();
         entry.putInt("id", 300);
@@ -131,11 +131,11 @@ public class BoxSnapshotTest {
         CompoundTag tag = new CompoundTag();
         tag.put("boxes", entries);
         var record = ScaleBoxRecord.load(ScaleBoxRecord.load(tag).save(new CompoundTag()));
-        assertEquals(300, record.find(key).id());
+        assertEquals(ScaleBoxGeneration.origin(300), record.find(key).origin());
         assertSame(Blocks.DIAMOND_BLOCK.defaultBlockState(), record.find(key).snapshot().at(0, 0, 0));
         assertNull(record.find(new BoxKey(UUID.randomUUID(), 4, DyeColor.CYAN)));
-        assertNull(record.find(new BoxKey(key.owner(), 8, DyeColor.CYAN)));
-        assertNull(record.find(new BoxKey(key.owner(), 4, DyeColor.BLUE)));
+        assertNull(record.find(new BoxKey(key.instance(), 8, DyeColor.CYAN)));
+        assertNull(record.find(new BoxKey(key.instance(), 4, DyeColor.BLUE)));
         entry.putInt("size", Integer.MAX_VALUE);
         assertNull(BoxKey.read(entry));
     }

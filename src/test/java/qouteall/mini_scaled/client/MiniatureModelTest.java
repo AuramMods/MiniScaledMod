@@ -46,7 +46,7 @@ class MiniatureModelTest {
     @Test
     void nestedBuildSurvivesReloadAndUpdatesWithoutRecapturingParent() {
         var outer = new BoxKey(UUID.randomUUID(), 4, DyeColor.WHITE);
-        var inner = new BoxKey(outer.owner(), 16, DyeColor.CYAN);
+        var inner = new BoxKey(UUID.randomUUID(), 16, DyeColor.CYAN);
         var boxes = new ListTag();
         for (var key : List.of(outer, inner)) {
             var entry = key.save();
@@ -61,7 +61,7 @@ class MiniatureModelTest {
         var blockPos = record.find(inner).origin().offset(5, 6, 7);
         var state = MiniScaledRegistries.HOST.get().defaultBlockState();
         var host = new ScaleBoxPlaceholderBlockEntity(hostPos, state);
-        host.bind(inner, "builder");
+        host.load(inner.save());
         world.states.put(hostPos, state);
         world.entities.put(hostPos, host);
         world.states.put(blockPos, Blocks.STONE.defaultBlockState());
@@ -86,7 +86,7 @@ class MiniatureModelTest {
         assertEquals(6, MiniatureModel.bake(BoxPreview.decode(outer, edited.encode()), block -> CUBE, null)
             .layers().get(RenderType.cutout()).size());
 
-        host.bind(outer, "builder");
+        host.load(outer.save());
         record.refresh(world, outer);
         assertEquals(outer, record.find(outer).snapshot().entrance(1, 2, 3));
         assertEquals(inner, original.snapshots().get(outer).entrance(1, 2, 3));

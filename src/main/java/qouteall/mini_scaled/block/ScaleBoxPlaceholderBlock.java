@@ -17,10 +17,8 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.level.storage.loot.LootParams;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import qouteall.mini_scaled.BoxKey;
@@ -56,19 +54,28 @@ public final class ScaleBoxPlaceholderBlock extends BaseEntityBlock {
 
     @Override
     public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
-        if (placer instanceof ServerPlayer player && stack.getItem() instanceof ScaleBoxEntranceItem
+        if (placer instanceof ServerPlayer && stack.getItem() instanceof ScaleBoxEntranceItem
             && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host) {
-            var variant = ScaleBoxEntranceItem.variant(stack);
-            host.bind(new BoxKey(player.getUUID(), variant.size(), variant.color()), player.getGameProfile().getName());
+            host.stage(stack);
         }
+    }
+
+    @Override
+    public void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moving) {
+        if (level instanceof ServerLevel && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host) host.commitPlacement();
     }
 
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
         if (player instanceof ServerPlayer serverPlayer && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host) {
+            var record = ScaleBoxRecord.get(serverPlayer.getServer());
+            boolean alias = host.isLegacy() && record.find(host.key()) != null && !record.find(host.key()).unclaimed();
+            var entry = host.claim();
             BoxKey key = host.key();
-            if (key == null || !key.owner().equals(player.getUUID())) {
-                player.displayClientMessage(Component.translatable("mini_scaled.access_denied"), true);
+            if (!record.active(entry)) {
+                player.displayClientMessage(Component.translatable("mini_scaled.invalid"), true);
+            } else if (alias) {
+                player.displayClientMessage(Component.translatable("mini_scaled.alias"), true);
             } else if (player.getItemInHand(hand).is(MiniScaledRegistries.WAND.get())) {
                 ServerLevel pockets = serverPlayer.serverLevel().getServer().getLevel(ScaleBoxTravel.POCKETS);
                 if (pockets != null) {
@@ -84,20 +91,26 @@ public final class ScaleBoxPlaceholderBlock extends BaseEntityBlock {
     }
 
     @Override
-    public boolean onDestroyedByPlayer(BlockState state, Level level, BlockPos pos, Player player, boolean harvest, FluidState fluid) {
-        if (level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host && host.key() != null
-            && !host.key().owner().equals(player.getUUID()) && !player.hasPermissions(2)) return false;
-        return super.onDestroyedByPlayer(state, level, pos, player, harvest, fluid);
+    public void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
+        if (!next.is(this) && level instanceof ServerLevel server && !level.restoringBlockSnapshots
+            && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host) {
+            ScaleBoxRecord.get(server.getServer()).lifecycle.removing(server, host);
+        }
+        super.onRemove(state, level, pos, next, moving);
+    }
+
+    @Override
+    public void spawnAfterBreak(BlockState state, ServerLevel level, BlockPos pos, ItemStack tool, boolean experience) {
+        ScaleBoxRecord.get(level.getServer()).lifecycle.harvest(level, pos);
     }
 
     @Override
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder builder) {
-        return builder.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof ScaleBoxPlaceholderBlockEntity host
-            ? List.of(host.asItem()) : List.of();
+        return List.of();
     }
 
     @Override
     public ItemStack getCloneItemStack(BlockState state, HitResult target, BlockGetter level, BlockPos pos, Player player) {
-        return level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host ? host.asItem() : ItemStack.EMPTY;
+        return level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host ? host.blank() : ItemStack.EMPTY;
     }
 }
