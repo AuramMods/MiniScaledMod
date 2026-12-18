@@ -9,5 +9,7 @@ public final class MiniScaledModInitializer {
 
     public MiniScaledModInitializer(FMLJavaModLoadingContext context) {
         MiniScaledRegistries.register(context.getModEventBus());
+        SceneNetwork.register();
+        context.registerConfig(net.minecraftforge.fml.config.ModConfig.Type.CLIENT, ViewSettings.SPEC);
     }
 }

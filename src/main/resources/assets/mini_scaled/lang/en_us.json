@@ -12,6 +12,7 @@
   "mini_scaled.wand": "Use to leave a box or refresh its miniature from outside.",
   "mini_scaled.frame": "Make all 12 edges of a 4, 8, 16 or 32 block cube from one color of stained glass.",
   "mini_scaled.invalid": "This copy is inactive or cannot be nested here.",
+  "mini_scaled.packed": "Place the scale box before entering through this portal.",
   "mini_scaled.unknown": "No saved box has that ID.",
   "mini_scaled.placed": "Load the previous site and remove the original entrance before recovery.",
   "mini_scaled.unavailable": "The scale box dimension is unavailable.",

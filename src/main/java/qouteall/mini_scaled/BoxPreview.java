@@ -9,14 +9,20 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.nio.ByteBuffer;
 
-public record BoxPreview(BoxKey root, Map<BoxKey, BoxSnapshot> snapshots) {
+public record BoxPreview(BoxKey root, Map<BoxKey, BoxSnapshot> snapshots, UUID revision) {
     public static final int LEVELS = 4;
     private static final int MAX_BOXES = 64;
     private static final int MAX_CELLS = 4 * 32 * 32 * 32;
 
     public BoxPreview {
         snapshots = Map.copyOf(snapshots);
+    }
+
+    public BoxPreview(BoxKey root, Map<BoxKey, BoxSnapshot> snapshots) {
+        this(root, snapshots, UUID.randomUUID());
     }
 
     @Nullable
@@ -37,11 +43,18 @@ public record BoxPreview(BoxKey root, Map<BoxKey, BoxSnapshot> snapshots) {
             }
             pending = next;
         }
-        return snapshots.isEmpty() ? null : new BoxPreview(root, snapshots);
+        if (snapshots.isEmpty()) return null;
+        var versions = ByteBuffer.allocate(snapshots.size() * 24);
+        snapshots.keySet().stream().sorted(java.util.Comparator.comparing(BoxKey::instance)).forEach(key -> {
+            versions.putLong(key.instance().getMostSignificantBits()).putLong(key.instance().getLeastSignificantBits());
+            versions.putLong(record.find(key).revision());
+        });
+        return new BoxPreview(root, snapshots, UUID.nameUUIDFromBytes(versions.array()));
     }
 
     public CompoundTag encode() {
         CompoundTag tag = snapshots.get(root).encode(true, snapshots.keySet());
+        tag.putUUID("revision", revision);
         if (snapshots.size() > 1) {
             ListTag nested = new ListTag();
             snapshots.forEach((key, snapshot) -> {
@@ -73,6 +86,6 @@ public record BoxPreview(BoxKey root, Map<BoxKey, BoxSnapshot> snapshots) {
                 snapshots.put(key, snapshot);
             }
         }
-        return new BoxPreview(root, snapshots);
+        return new BoxPreview(root, snapshots, tag.hasUUID("revision") ? tag.getUUID("revision") : UUID.randomUUID());
     }
 }

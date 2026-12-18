@@ -1,5 +1,17 @@
 {
-  "parent": "minecraft:block/cube_all",
-  "render_type": "minecraft:cutout",
-  "textures": { "all": "minecraft:block/glass" }
+  "parent": "minecraft:block/block",
+  "render_type": "minecraft:translucent",
+  "textures": { "particle": "#shell", "shell": "mini_scaled:block/shell" },
+  "elements": [{
+    "from": [-0.01, -0.01, -0.01], "to": [16.01, 16.01, 16.01],
+    "shade": false,
+    "faces": {
+      "down":  { "texture": "#shell", "tintindex": 0, "uv": [0, 0, 16, 16] },
+      "up":    { "texture": "#shell", "tintindex": 0, "uv": [0, 0, 16, 16] },
+      "north": { "texture": "#shell", "tintindex": 0, "uv": [0, 0, 16, 16] },
+      "south": { "texture": "#shell", "tintindex": 0, "uv": [0, 0, 16, 16] },
+      "west":  { "texture": "#shell", "tintindex": 0, "uv": [0, 0, 16, 16] },
+      "east":  { "texture": "#shell", "tintindex": 0, "uv": [0, 0, 16, 16] }
+    }
+  }]
 }

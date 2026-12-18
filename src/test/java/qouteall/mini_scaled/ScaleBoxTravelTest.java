@@ -1,5 +1,8 @@
 package qouteall.mini_scaled;
 
+import art.arcane.portalforge.api.PortalFrame;
+import art.arcane.portalforge.api.PortalShips;
+import art.arcane.portalforge.api.PortalTraverseEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -10,10 +13,13 @@ import net.minecraft.world.entity.vehicle.DismountHelper;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.entity.EntityTravelToDimensionEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import org.joml.Quaterniond;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +55,38 @@ class ScaleBoxTravelTest {
     }
 
     @Test
+    void shipLandingsUseTheRotatedDeckButNeverFollowADepartedVessel() {
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        when(server.getLevel(Level.OVERWORLD)).thenReturn(level);
+        when(level.getFluidState(any())).thenReturn(Fluids.EMPTY.defaultFluidState());
+        when(level.getBlockState(any())).thenReturn(Blocks.AIR.defaultBlockState());
+        when(level.getWorldBorder()).thenReturn(new WorldBorder());
+        when(level.noCollision(any(AABB.class))).thenReturn(true);
+        var center = new Vec3(33.5, 110, 24.5);
+        var frame = new PortalFrame(center, new Quaterniond().rotateY(Math.PI / 2), Vec3.ZERO, Vec3.ZERO, Vec3.ZERO);
+        var ship = new PortalShips.Ship(UUID.randomUUID(), new BlockPos(20481032, 128, 20481032), frame, frame);
+        var anchor = new BoxAnchor(Level.OVERWORLD, ship.origin(), ship.id(), BlockPos.ZERO, null);
+        var safe = ship.origin().east();
+        when(level.hasChunkAt(safe)).thenReturn(true);
+        try (var ships = mockStatic(PortalShips.class); var landings = mockStatic(DismountHelper.class)) {
+            ships.when(() -> PortalShips.get(level, ship.id())).thenReturn(ship);
+            landings.when(() -> DismountHelper.findSafeDismountLocation(any(), eq(level), eq(safe), eq(true)))
+                .thenReturn(Vec3.atBottomCenterOf(safe));
+            var saved = new CompoundTag();
+            ReturnPoint.save(saved, List.of(anchor.resolve(server)));
+            var site = ReturnPoint.read(saved).peek();
+            var landing = ScaleBoxTravel.deckLanding(level, site);
+            assertNotNull(landing);
+            assertEquals(0, landing.distanceTo(new Vec3(34, 110.01, 23)), 1e-6);
+            assertEquals(landing, ScaleBoxTravel.deckLanding(level, new ReturnPoint(Level.OVERWORLD, site.pos().above(), site.mount())));
+            assertNull(ScaleBoxTravel.deckLanding(level, new ReturnPoint(Level.OVERWORLD, site.pos().east(5), site.mount())));
+            when(level.noCollision(any(AABB.class))).thenReturn(false);
+            assertNull(ScaleBoxTravel.deckLanding(level, site));
+        }
+    }
+
+    @Test
     void portalEntryThenNestedTravelReturnsToParentThenOverworld() {
         var owner = UUID.randomUUID();
         var parent = new BoxKey(owner, 4, DyeColor.WHITE);
@@ -66,6 +104,7 @@ class ScaleBoxTravelTest {
             entries.add(entry);
         }
         var saved = new CompoundTag();
+        saved.putInt("version", 2);
         saved.put("boxes", entries);
         var boxes = ScaleBoxRecord.load(saved);
         var server = mock(MinecraftServer.class);
@@ -122,6 +161,12 @@ class ScaleBoxTravelTest {
             }).when(player).teleportTo(outside, home.getX() + 0.5, 113, home.getZ() + 0.5, 0, 0);
             assertTrue(ScaleBoxTravel.exit(player));
             assertTrue(ReturnPoint.read(data).isEmpty());
+            var portal = new PortalTraverseEvent(player, null, null, null, POCKETS, Vec3.atBottomCenterOf(childPos), 0, 0);
+            ScaleBoxTravel.traversing(portal);
+            assertFalse(portal.isCanceled());
+            boxes.pack(boxes.find(parent), new ReturnPoint(Level.OVERWORLD, home), false);
+            ScaleBoxTravel.traversing(portal);
+            assertTrue(portal.isCanceled());
         }
     }
 }

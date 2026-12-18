@@ -22,6 +22,11 @@ public final class ScaleBoxGeneration {
         return BlockPos.asLong(Math.floorDiv(pos.getX(), SPACING), 0, Math.floorDiv(pos.getZ(), SPACING));
     }
 
+    static boolean validOrigin(BlockPos origin) {
+        return origin.getY() == 64 && origin.getX() % SPACING == 0 && origin.getZ() % SPACING == 0
+            && Math.abs(origin.getX()) <= 29_999_950 && Math.abs(origin.getZ()) <= 29_999_950;
+    }
+
     public static boolean isValidScale(int size) {
         return SCALES.contains(size);
     }

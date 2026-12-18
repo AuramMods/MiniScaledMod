@@ -21,13 +21,15 @@ For the wand, place a stick at bottom left, a gem in the center and an Eye of En
 1. Place a blank, then right-click or tap **Use** on the glass without the wand. Every blank creates an independent world. Color is cosmetic and size stays fixed. Two cyan 1:16 boxes can hold completely different builds.
 2. Mine it in survival to get the world item. Pass it through a chest, drop it or hand it to another player. Anyone with normal permission to interact can place, enter, refresh or mine it. Picking up or destroying an entrance sends players in it and its nested boxes back to the removal site, including on their next login. A ship move is not a pickup.
 3. Use the wand, tap the glass boundary with both hands empty or run `/miniscaled exit` to go back one level. Leave room to stand. A completely blocked parent is skipped. You can stack up to 32 return points.
-4. The server checks for edits once a second while you are inside and refreshes on exit. Use the wand on the entrance from outside to refresh manually. A linked Optics portal can also take you into a pocket. For mismatched door sizes, walk through the center so you fit through the narrower opening.
+4. The server checks for edits once a second while you are inside and refreshes on exit. Use the wand on the entrance from outside to refresh manually. A linked Optics portal can also take you into a placed box. Optics requires a loaded destination and room to fit through both openings. MiniScaled does not keep empty rooms loaded for external portals. Packing a box closes portal access to it and its descendants until you place it again.
 
 ## Saves and recovery
 
 **Back up the entire save with the server stopped before upgrading.** Restore the whole backup to downgrade. Do not roll back just the player files, the overworld's `data/mini_scaled_pockets.dat` or `dimensions/mini_scaled/pockets`. The registry and the real builds must travel together. A world item is a single-use reference in this save, not an export of the blocks or inventories.
 
 Old rooms keep their 512-grid coordinates. New rooms reserve a 2,048-block grid on the negative X side of the same `mini_scaled:pockets` dimension. The walls are built on first entry. Loading a chunk does not claim a legacy build. Use or mine the old entrance you want to keep first, or place its tagged item. The first claim wins. Other old entrances start blank. The old owner, color and size only identify a legacy record during conversion. Nested legacy entrances can be claimed inside their parents.
+
+The version 2 registry stores each room's origin, placement or single-use ticket, preview and pending returns. It writes a compressed `.dat.tmp` before replacing the `.dat` file. If the registry is unreadable or only the temporary file remains, the server refuses to create a replacement. Stop the server, keep a copy of both files and restore a consistent full backup. Do not delete the registry to get past a load error. The registry, chunks and player files are not a single atomic Minecraft save.
 
 Pick-block produces a blank. A copied modern ticket is not a backup: only the first successful placement works, even after a restart. Each pickup invalidates older copies. Creative destruction, suppressed drops and lost items do not delete builds. Level-2 operators can run:
 
@@ -37,12 +39,24 @@ Pick-block produces a blank. A copied modern ticket is not a backup: only the fi
 
 ## Rendering and compatibility
 
-The pocket is a normal server dimension. Clients receive palettes of block states and links between boxes, not a second world or arbitrary block entity data. Optics scales each nested model into its parent cell. All levels render in the ordinary chunk layers alongside nearby terrain. A 1:16 box inside a 1:4 box shows its blocks at 1:64.
+**Inside looking out.** Look through any wall, floor or ceiling to see the current host's surroundings. Moving eight blocks in a 1:16 room moves the outside viewpoint half a block. On a Sable vessel, the deck stays aligned with the room while the landscape turns and moves. A nested box looks into its immediate parent. Move close to a wall, target it or hold the wand to highlight the edges. The projection is visual only: the solid boundary and the blocks you can use are in the real pocket.
 
-The miniature is a preview, not an interactive viewport. Entities, fluids, block entity animations and models requiring live world data are not reproduced. The preview uses local lighting and default tints. It shows up to four levels including the outer box, even for circular links. Empty boxes and deeper links show glass. Previews share limits of 64 distinct rooms, 131,072 stored cells and 262,144 visited cells. A mesh exceeding 32,768 quads falls back to glass. These limits do not change the builds.
+**Outside looking in.** Placed boxes and their held, dropped and inventory items share cached 3D models. Open a chest on another client and the preview loads on demand. A blank or unavailable preview uses the item icon or a faint shell. Aim at a placed box within two blocks to see moving occupants. The close-up stays active out to 2.35 blocks to avoid flicker. Active Zume zoom also works up to 64 blocks away. Looking away, opening a menu or releasing zoom at a distance stops the close-up. Items never open a live view.
+
+Edit `config/mini_scaled-client.toml` on each client. These settings do not affect travel or change the server's view distance.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `exterior` | `"CINEMATIC"` | `"CLEAR"` uses full resolution. `"CINEMATIC"` softens only the outside scene. Both sample motion every two ticks. `"PERFORMANCE"` samples every five ticks and reuses frames between draws at up to 20 Hz. `"STATIC"` keeps one scene sample per visit, releases the live feed and disables live close-ups. |
+| `blur` | `0.7` | Range 0 to 3. Higher values render the exterior at lower resolution and smooth it on enlargement. Performance mode uses at most half resolution per axis. Clear mode ignores this setting. |
+| `closeUp` | `true` | Set to `false` to keep placed boxes on baked models only. |
+
+Optics supplies the scale transforms and ship integration. MiniScaled shares a bounded scene per occupied room, not six portals or a second client world. The server samples a 32³ area around the host, a separate 32³ section of the vessel when present, and coarse ground heights across a 64×64 footprint where loaded. It checks terrain every ten ticks or after significant movement. Up to 32 nearby living entities per view use interpolated positions. Sky, time, rain, lighting and tints are approximations. Equipment, detailed fluid surfaces, block entity animations, custom sky shaders and models requiring live world data may differ or be absent. An unavailable feed leaves an isolated background or the last sample.
+
+Block previews use palettes and nested links, not inventories or arbitrary block entity data. A 1:16 box inside a 1:4 box shows its blocks at 1:64. Each preview allows four levels including the outer box, 64 distinct rooms, 131,072 stored cells and 262,144 visited cells. A mesh exceeding 32,768 quads falls back to the shell. These limits do not change the builds. The client invalidates models when a contributing room changes or resources reload.
 
 Existing Auram scale box items and pockets still work. This fork does not migrate old Immersive Portals worlds or support the old portal management screens, multi-block entrances or gravity changes. Back up older worlds before switching. Touch controls use the Java client's normal Use action, not a Bedrock add-on.
 
 ## Development
 
-Run `./gradlew clean build` with JDK 17 for the reobfuscated jar and headless tests. Gradle resolves the Optics release directly. The transform adapter uses the relocated Optics math classes in that jar. Check those classes when upgrading Optics. For Forge integration testing in a disposable world, run `./gradlew runGameTestServer`.
+Run `./gradlew clean build` with JDK 17 for the reobfuscated jar and headless tests. Gradle resolves the Optics release directly. The transform adapter uses the relocated Optics math classes in that jar. Check those classes when upgrading Optics. For Forge integration testing in a disposable world, run `./gradlew runGameTestServer`. See [the multiplayer and rendering checks](docs/portable-worlds-qa.md) for hands-on tests and measurement notes.

@@ -148,7 +148,7 @@ public final class ScaleBoxPlaceholderBlockEntity extends BlockEntity {
             legacy.remove("instance");
             legacy.putUUID("ownerId", tag.getUUID("ownerId"));
         }
-        preview = key != null && level != null && level.isClientSide && tag.contains("preview") ? BoxPreview.decode(key, tag.getCompound("preview")) : null;
+        preview = key != null && (level == null || level.isClientSide) && tag.contains("preview") ? BoxPreview.decode(key, tag.getCompound("preview")) : null;
         if (level != null && level.isClientSide) {
             requestModelDataUpdate();
             notifyClients();

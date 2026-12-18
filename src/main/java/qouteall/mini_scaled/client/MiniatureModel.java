@@ -1,8 +1,7 @@
 package qouteall.mini_scaled.client;
 
 import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.CacheLoader;
-import com.google.common.cache.LoadingCache;
+import com.google.common.cache.Cache;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
@@ -14,7 +13,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.api.distmarker.Dist;
@@ -49,9 +47,11 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Direction[] FACES = Direction.values();
     private static final int QUAD_LIMIT = 32768;
-    private final LoadingCache<BoxPreview, Mesh> meshes = CacheBuilder.newBuilder().weakKeys().concurrencyLevel(1)
-        .maximumWeight(QUAD_LIMIT * 2).weigher((BoxPreview preview, Mesh mesh) -> Math.max(1, mesh.count()))
-        .build(CacheLoader.from(MiniatureModel::bake));
+    private record Version(BoxKey key, java.util.UUID revision) {}
+    private record Geometry(Mesh mesh, BakedModel item) {}
+    private final Cache<Version, Geometry> meshes = CacheBuilder.newBuilder().concurrencyLevel(1)
+        .maximumWeight(QUAD_LIMIT * 4).weigher((Version version, Geometry geometry) -> Math.max(128, geometry.mesh.count()))
+        .recordStats().build();
 
     private MiniatureModel(BakedModel original) {
         super(original);
@@ -60,7 +60,27 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
     @SubscribeEvent
     public static void models(ModelEvent.ModifyBakingResult event) {
         var location = new ModelResourceLocation(MiniScaledRegistries.HOST.getId(), "");
-        event.getModels().computeIfPresent(location, (key, model) -> new MiniatureModel(model));
+        var models = event.getModels();
+        var host = new MiniatureModel(models.get(location));
+        models.put(location, host);
+        models.computeIfPresent(new ModelResourceLocation(MiniScaledRegistries.LEGACY_ENTRANCE.getId(), "inventory"),
+            (key, model) -> new MiniatureItem(model, host::item));
+        for (var variant : BoxVariant.ALL) {
+            var id = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(MiniScaledModInitializer.ID, variant.itemId());
+            models.computeIfPresent(new ModelResourceLocation(id, "inventory"), (key, model) -> new MiniatureItem(model, host::item));
+        }
+    }
+
+    @SubscribeEvent
+    public static void reload(ModelEvent.BakingCompleted event) {
+        Minecraft.getInstance().execute(SceneClient::reload);
+    }
+
+    @SubscribeEvent
+    public static void blockColors(RegisterColorHandlersEvent.Block event) {
+        event.register((state, level, pos, tint) -> level != null && pos != null &&
+            level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host && host.key() != null
+                ? host.key().color().getFireworkColor() : -1, MiniScaledRegistries.HOST.get());
     }
 
     @SubscribeEvent
@@ -75,9 +95,40 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
         private static final Mesh EMPTY = new Mesh(Map.of(), ChunkRenderTypeSet.none(), 0);
     }
 
+    private Geometry geometry(BoxPreview preview) {
+        var version = new Version(preview.root(), preview.revision());
+        try {
+            return meshes.get(version, () -> {
+                var raw = bake(preview);
+                var layers = new HashMap<>(raw.layers());
+                var translucent = new ArrayList<>(layers.getOrDefault(RenderType.translucent(), List.of()));
+                var shell = originalModel.getQuads(MiniScaledRegistries.HOST.get().defaultBlockState(), null,
+                    RandomSource.create(42), ModelData.EMPTY, RenderType.translucent());
+                translucent.addAll(shell);
+                layers.put(RenderType.translucent(), List.copyOf(translucent));
+                var mesh = new Mesh(Map.copyOf(layers), ChunkRenderTypeSet.of(layers.keySet()), raw.count() + shell.size());
+                return new Geometry(mesh, MiniatureItem.volume(originalModel, mesh));
+            });
+        } catch (java.util.concurrent.ExecutionException failure) {
+            throw new IllegalStateException(failure.getCause());
+        }
+    }
+
+    private BakedModel item(BoxPreview preview) {
+        return geometry(preview).item;
+    }
+
     private Mesh mesh(ModelData data) {
-        BoxPreview preview = data.get(ScaleBoxPlaceholderBlockEntity.PREVIEW);
-        return preview == null ? Mesh.EMPTY : meshes.getUnchecked(preview);
+        var preview = data.get(ScaleBoxPlaceholderBlockEntity.PREVIEW);
+        return preview == null ? Mesh.EMPTY : geometry(preview).mesh;
+    }
+
+    long rebuilds() {
+        return meshes.stats().loadCount();
+    }
+
+    void clear() {
+        meshes.invalidateAll();
     }
 
     @Override
@@ -95,7 +146,7 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
         return mesh.layers().getOrDefault(layer, List.of());
     }
 
-    private static Mesh bake(BoxPreview preview) {
+    static Mesh bake(BoxPreview preview) {
         Minecraft game = Minecraft.getInstance();
         return bake(preview, game.getBlockRenderer()::getBlockModel, game.getBlockColors());
     }
@@ -139,7 +190,7 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
                                 if (!render(child, transform.nested(column, row, depth, child.size()), level + 1)) return false;
                                 if (count != before) continue;
                             }
-                            state = Blocks.GLASS.defaultBlockState();
+                            state = MiniScaledRegistries.BARRIER.get().defaultBlockState();
                         }
                         if (state.getRenderShape() != RenderShape.MODEL || unsupported.contains(state)) continue;
                         try {

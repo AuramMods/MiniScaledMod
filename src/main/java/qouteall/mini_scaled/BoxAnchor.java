@@ -32,7 +32,7 @@ public record BoxAnchor(ResourceKey<Level> dimension, BlockPos storage, UUID ves
         if (vessel == null) return new ReturnPoint(dimension, storage);
         ServerLevel level = server.getLevel(dimension);
         var ship = level == null ? null : PortalShips.get(level, vessel);
-        return ship == null ? null : new ReturnPoint(dimension, BlockPos.containing(ship.current().world(Vec3.atCenterOf(local))));
+        return ship == null ? null : new ReturnPoint(dimension, BlockPos.containing(ship.current().world(Vec3.atCenterOf(local))), ship.mount(storage));
     }
 
     CompoundTag save() {

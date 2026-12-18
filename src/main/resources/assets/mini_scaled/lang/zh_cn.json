@@ -12,6 +12,7 @@
   "mini_scaled.wand": "在盒内使用可离开，在盒外对着盒子使用可刷新模型。",
   "mini_scaled.frame": "用同色染色玻璃搭出边长为 4、8、16 或 32 格的立方体的 12 条棱。",
   "mini_scaled.invalid": "此副本已失效，或无法在此处嵌套。",
+  "mini_scaled.packed": "请先放置缩放盒，再通过此传送门进入。",
   "mini_scaled.unknown": "未找到该编号的缩放盒。",
   "mini_scaled.placed": "请先加载原位置并移除原入口，再恢复缩放盒。",
   "mini_scaled.unavailable": "缩放盒维度不可用。",

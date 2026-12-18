@@ -1,5 +1,6 @@
 package qouteall.mini_scaled.gametest;
 
+import art.arcane.portalforge.api.PortalShipMove;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -18,6 +19,7 @@ import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.FakePlayerFactory;
@@ -33,6 +35,7 @@ import qouteall.mini_scaled.ScaleBoxTravel;
 import qouteall.mini_scaled.block.ScaleBoxPlaceholderBlockEntity;
 import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
 
+import java.util.Set;
 import java.util.UUID;
 
 @GameTestHolder(MiniScaledModInitializer.ID)
@@ -114,6 +117,41 @@ public final class MiniScaledGameTests {
         player.setItemInHand(InteractionHand.MAIN_HAND, stack);
         var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos), Direction.UP, pos.below(), false);
         return stack.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit)).consumesAction();
+    }
+
+    @GameTest(template = "empty")
+    public static void shipRelocationIsNotAHarvest(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var start = helper.absolutePos(new BlockPos(1, 1, 1));
+        var end = start.east();
+        var player = FakePlayerFactory.get(level, new GameProfile(UUID.randomUUID(), "shipwright"));
+        level.setBlockAndUpdate(start.below(), Blocks.STONE.defaultBlockState());
+        helper.assertTrue(place(player, start, ScaleBoxEntranceItem.create(16, DyeColor.CYAN)), "Placement failed");
+        var original = (ScaleBoxPlaceholderBlockEntity) level.getBlockEntity(start);
+        var room = original.claim();
+        var stamp = original.generation();
+        var moved = moveHost(helper, start, end, Rotation.CLOCKWISE_90);
+        helper.runAfterDelay(2, () -> {
+            helper.assertTrue(moved.claim() == room && stamp.equals(room.generation()), "Assembly lost the placement");
+            var returned = moveHost(helper, end, start, Rotation.COUNTERCLOCKWISE_90);
+            helper.runAfterDelay(2, () -> {
+                helper.assertTrue(returned.claim() == room && stamp.equals(room.generation()), "Disassembly lost the placement");
+                helper.assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(start).inflate(2),
+                    entity -> entity.getItem().getItem() instanceof ScaleBoxEntranceItem).isEmpty(), "Move issued a duplicate item");
+                helper.succeed();
+            });
+        });
+    }
+
+    private static ScaleBoxPlaceholderBlockEntity moveHost(GameTestHelper helper, BlockPos from, BlockPos to, Rotation rotation) {
+        var level = helper.getLevel();
+        var host = (ScaleBoxPlaceholderBlockEntity) level.getBlockEntity(from);
+        MinecraftForge.EVENT_BUS.post(new PortalShipMove(level, Set.of(from), ignored -> to, rotation));
+        level.setBlockAndUpdate(to, host.getBlockState());
+        var moved = (ScaleBoxPlaceholderBlockEntity) level.getBlockEntity(to);
+        moved.load(host.saveWithoutMetadata());
+        level.destroyBlock(from, true);
+        return moved;
     }
 
     @GameTest(template = "empty")

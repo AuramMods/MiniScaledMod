@@ -3,14 +3,22 @@ package qouteall.mini_scaled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.LevelResource;
 import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -18,6 +26,7 @@ import java.util.UUID;
 
 public final class ScaleBoxRecord extends SavedData {
     private static final int VERSION = 2;
+    private static final String NAME = "mini_scaled_pockets";
     private final Map<UUID, Entry> boxes = new HashMap<>();
     private final Map<Long, BoxKey> regions = new HashMap<>();
     private final Map<BoxKey, BoxPreview> previews = new HashMap<>();
@@ -25,6 +34,7 @@ public final class ScaleBoxRecord extends SavedData {
     private final Map<UUID, ReturnPoint> evacuations = new HashMap<>();
     private int nextSlot;
     public final BoxLifecycle lifecycle = new BoxLifecycle(this);
+    final SceneFeed scenes = new SceneFeed(this);
 
     public static final class Entry {
         private final BoxKey key;
@@ -51,6 +61,7 @@ public final class ScaleBoxRecord extends SavedData {
         public BoxAnchor host() { return host; }
         public UUID generation() { return generation; }
         public boolean unclaimed() { return unclaimed; }
+        public boolean generated() { return generated; }
         public ReturnPoint lastSite() { return lastSite; }
 
         public boolean matches(ServerLevel level, BlockPos pos, UUID stamp) {
@@ -70,7 +81,35 @@ public final class ScaleBoxRecord extends SavedData {
 
     public static ScaleBoxRecord get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(
-            ScaleBoxRecord::load, ScaleBoxRecord::new, "mini_scaled_pockets");
+            ScaleBoxRecord::load, () -> missing(server.getWorldPath(LevelResource.ROOT).resolve("data")), NAME);
+    }
+
+    static ScaleBoxRecord missing(Path directory) {
+        Path file = directory.resolve(NAME + ".dat");
+        if (!Files.notExists(file) || !Files.notExists(directory.resolve(NAME + ".dat.tmp"))) {
+            throw new IllegalStateException("Cannot load " + file + "; refusing to overwrite existing MiniScaled rooms. Restore a backup.");
+        }
+        return new ScaleBoxRecord();
+    }
+
+    @Override
+    public void save(File file) {
+        if (!isDirty()) return;
+        CompoundTag root = new CompoundTag();
+        root.put("data", save(new CompoundTag()));
+        NbtUtils.addCurrentDataVersion(root);
+        Path pending = file.toPath().resolveSibling(file.getName() + ".tmp");
+        try {
+            NbtIo.writeCompressed(root, pending.toFile());
+            try {
+                Files.move(pending, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(pending, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            setDirty(false);
+        } catch (IOException failure) {
+            com.mojang.logging.LogUtils.getLogger().error("Cannot save MiniScaled rooms to {}. Retrying on next save.", file, failure);
+        }
     }
 
     public Collection<Entry> entries() { return boxes.values(); }
@@ -162,7 +201,11 @@ public final class ScaleBoxRecord extends SavedData {
         }
         if (entry == null) {
             var variant = ScaleBoxEntranceItem.variant(stack);
-            entry = new Entry(new BoxKey(UUID.randomUUID(), variant.size(), variant.color()), ScaleBoxGeneration.allocate(nextSlot++));
+            BlockPos origin;
+            do {
+                origin = ScaleBoxGeneration.allocate(nextSlot++);
+            } while (regions.containsKey(ScaleBoxGeneration.cell(origin)));
+            entry = new Entry(new BoxKey(UUID.randomUUID(), variant.size(), variant.color()), origin);
             index(entry);
         }
         entry.unclaimed = false;
@@ -220,6 +263,9 @@ public final class ScaleBoxRecord extends SavedData {
         ItemStack stack = ScaleBoxEntranceItem.create(entry.key.size(), entry.key.color());
         stack.getOrCreateTag().putUUID("instance", entry.key.instance());
         stack.getOrCreateTag().putUUID("ticket", entry.ticket);
+        var model = preview(entry.key);
+        if (model != null) stack.getOrCreateTag().putUUID("previewVersion", model.revision());
+        else stack.getOrCreateTag().putBoolean("emptyPreview", true);
         setDirty();
         return stack;
     }
@@ -259,14 +305,21 @@ public final class ScaleBoxRecord extends SavedData {
 
     public static ScaleBoxRecord load(CompoundTag tag) {
         ScaleBoxRecord record = new ScaleBoxRecord();
-        if (tag.getInt("version") > VERSION) throw new IllegalStateException("Newer MiniScaled save format");
-        record.nextSlot = tag.getInt("nextSlot");
+        boolean legacy = !tag.contains("version");
+        if (!legacy && tag.getInt("version") != VERSION) throw new IllegalStateException("Unsupported MiniScaled save format");
+        if (!(tag.get("boxes") instanceof ListTag rooms) || !rooms.isEmpty() && rooms.getElementType() != Tag.TAG_COMPOUND) {
+            throw new IllegalStateException("Missing or malformed MiniScaled room list");
+        }
+        record.nextSlot = Math.max(0, tag.getInt("nextSlot"));
         for (Tag value : tag.getList("boxes", Tag.TAG_COMPOUND)) {
             CompoundTag data = (CompoundTag) value;
             BoxKey key = BoxKey.read(data);
-            boolean legacy = !data.contains("origin");
-            if (key == null || legacy && data.getInt("id") <= 0) throw new IllegalStateException("Invalid MiniScaled room: restore a backup");
+            if (key == null || (legacy ? !data.hasUUID("ownerId") || data.getInt("id") <= 0
+                : !data.hasUUID("instance") || !data.contains("origin", Tag.TAG_LONG))) {
+                throw new IllegalStateException("Invalid MiniScaled room: restore a backup");
+            }
             Entry entry = new Entry(key, legacy ? ScaleBoxGeneration.origin(data.getInt("id")) : BlockPos.of(data.getLong("origin")));
+            if (!ScaleBoxGeneration.validOrigin(entry.origin)) throw new IllegalStateException("Invalid MiniScaled origin: " + entry.origin);
             entry.generated = legacy || data.getBoolean("generated");
             entry.unclaimed = legacy || data.getBoolean("unclaimed");
             entry.snapshot = BoxSnapshot.decode(key.size(), data.getCompound("preview"), false);

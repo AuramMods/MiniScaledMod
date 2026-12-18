@@ -1,5 +1,7 @@
 package qouteall.mini_scaled;
 
+import art.arcane.portalforge.api.PortalShips;
+import art.arcane.portalforge.api.PortalTraverseEvent;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -113,7 +115,8 @@ public final class ScaleBoxTravel {
                 record.occupy(player.getUUID(), parent);
                 return true;
             }
-            Vec3 target = findLanding(home, BlockPos.withinManhattan(point.pos(), 4, 4, 4), pos -> true);
+            Vec3 target = deckLanding(home, point);
+            if (target == null) target = findLanding(home, BlockPos.withinManhattan(point.pos(), 4, 4, 4), pos -> true);
             if (target != null) return leave(player, home, target, record);
         }
         ServerLevel home = server.overworld();
@@ -159,14 +162,46 @@ public final class ScaleBoxTravel {
     }
 
     @Nullable
-    private static Vec3 findLanding(ServerLevel level, Iterable<BlockPos> positions, Predicate<BlockPos> inside) {
-        for (BlockPos candidate : positions) {
-            if (!inside.test(candidate)) continue;
-            if (!level.getFluidState(candidate).isEmpty() || !level.getFluidState(candidate.above()).isEmpty()) continue;
-            Vec3 landing = DismountHelper.findSafeDismountLocation(EntityType.PLAYER, level, candidate, true);
-            if (landing != null) return landing;
+    static Vec3 deckLanding(ServerLevel level, ReturnPoint point) {
+        var mount = point.mount();
+        if (mount == null) return null;
+        var ship = PortalShips.get(level, mount.vessel());
+        if (ship == null) return null;
+        var frame = ship.current();
+        if (!Vec3.atCenterOf(point.pos()).closerThan(frame.world(Vec3.atCenterOf(mount.support())), 2)) return null;
+        var up = frame.worldVector(new Vec3(0, 1, 0));
+        if (up.y < .7) return null;
+        double clearance = EntityType.PLAYER.getWidth() * .5 * (Math.abs(up.x) + Math.abs(up.z)) / up.y + .01;
+        for (var cell : BlockPos.withinManhattan(ship.storage(mount.support()), 4, 4, 4)) {
+            if (!level.hasChunkAt(cell) || !dry(level, cell)) continue;
+            var deck = DismountHelper.findSafeDismountLocation(EntityType.PLAYER, level, cell, true);
+            if (deck == null) continue;
+            var landing = frame.world(ship.local(deck)).add(0, clearance, 0);
+            var bounds = EntityType.PLAYER.getDimensions().makeBoundingBox(landing);
+            var feet = BlockPos.containing(landing);
+            if (level.getWorldBorder().isWithinBounds(bounds) && dry(level, feet) && !EntityType.PLAYER.isBlockDangerous(level.getBlockState(feet))
+                && level.noCollision(bounds) && level.players().stream().noneMatch(other -> !other.isSpectator() && other.getBoundingBox().intersects(bounds))) return landing;
         }
         return null;
+    }
+
+    private static boolean dry(ServerLevel level, BlockPos pos) {
+        return level.getFluidState(pos).isEmpty() && level.getFluidState(pos.above()).isEmpty();
+    }
+
+    @Nullable
+    private static Vec3 findLanding(ServerLevel level, Iterable<BlockPos> positions, Predicate<BlockPos> inside) {
+        Vec3 shared = null;
+        for (BlockPos candidate : positions) {
+            if (!inside.test(candidate)) continue;
+            if (!dry(level, candidate)) continue;
+            Vec3 landing = DismountHelper.findSafeDismountLocation(EntityType.PLAYER, level, candidate, true);
+            if (landing == null) continue;
+            var bounds = EntityType.PLAYER.getDimensions().makeBoundingBox(landing);
+            if (level.players().stream().noneMatch(other -> !other.isSpectator() && other.getBoundingBox().intersects(bounds))) return landing;
+            if (shared == null) shared = landing;
+        }
+        return shared;
     }
 
     private static boolean teleport(ServerPlayer player, ServerLevel level, Vec3 target) {
@@ -183,14 +218,29 @@ public final class ScaleBoxTravel {
         if (key != null) record.refresh(player.serverLevel(), key);
     }
 
+    private static boolean packed(ScaleBoxRecord record, BoxKey key) {
+        var entry = record.find(key);
+        return entry != null && !entry.unclaimed() && !record.active(entry);
+    }
+
+    @SubscribeEvent
+    public static void traversing(PortalTraverseEvent event) {
+        if (event.destination() != POCKETS) return;
+        var player = event.player();
+        var record = ScaleBoxRecord.get(player.serverLevel().getServer());
+        if (packed(record, record.containing(BlockPos.containing(event.arrival())))) {
+            event.setCanceled(true);
+            player.displayClientMessage(Component.translatable("mini_scaled.packed"), true);
+        }
+    }
+
     @SubscribeEvent
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)
             || player.level().dimension() != POCKETS) return;
         var record = ScaleBoxRecord.get(player.serverLevel().getServer());
         var room = record.containing(player.blockPosition());
-        var entry = record.find(room);
-        if (record.evacuation(player.getUUID()) != null || player.getY() < 60 || entry != null && !entry.unclaimed() && !record.active(entry)) {
+        if (record.evacuation(player.getUUID()) != null || player.getY() < 60 || packed(record, room)) {
             if (player.tickCount % 10 == 0 && !exit(player)) {
                 player.fallDistance = 0;
                 player.setDeltaMovement(Vec3.ZERO);

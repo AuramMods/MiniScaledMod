@@ -3,14 +3,18 @@ package qouteall.mini_scaled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
 
 import java.util.UUID;
+import java.nio.file.Path;
+import java.nio.file.Files;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -22,6 +26,36 @@ class InstanceTest {
     static void setup() { BoxSnapshotTest.registries(); }
 
     private ItemStack blank() { return ScaleBoxEntranceItem.create(16, DyeColor.CYAN); }
+
+    @Test
+    void unreadableRecordsCannotBeReplacedByAnEmptyRegistry(@TempDir Path directory) throws Exception {
+        var registry = ScaleBoxRecord.missing(directory);
+        var first = registry.place(blank(), HOME);
+        var file = directory.resolve("mini_scaled_pockets.dat").toFile();
+        registry.save(file);
+        assertFalse(registry.isDirty());
+        assertThrows(IllegalStateException.class, () -> ScaleBoxRecord.missing(directory));
+        var data = NbtIo.readCompressed(file).getCompound("data");
+        data.putInt("nextSlot", 0);
+        var reloaded = ScaleBoxRecord.load(data);
+        assertEquals(first.key(), reloaded.containing(first.origin()));
+        var second = reloaded.place(blank(), HOME);
+        assertEquals(2048, first.origin().distManhattan(second.origin()));
+        reloaded.save(file);
+        assertEquals(2, ScaleBoxRecord.load(NbtIo.readCompressed(file).getCompound("data")).entries().size());
+        Files.move(file.toPath(), directory.resolve("mini_scaled_pockets.dat.tmp"));
+        assertThrows(IllegalStateException.class, () -> ScaleBoxRecord.missing(directory));
+        var damaged = data.copy();
+        var room = damaged.getList("boxes", CompoundTag.TAG_COMPOUND).getCompound(0);
+        room.remove("origin");
+        room.putInt("id", 1);
+        assertThrows(IllegalStateException.class, () -> ScaleBoxRecord.load(damaged));
+        room.putLong("origin", new BlockPos(1, 64, 0).asLong());
+        assertThrows(IllegalStateException.class, () -> ScaleBoxRecord.load(damaged));
+        data.putInt("version", Integer.MAX_VALUE);
+        assertThrows(IllegalStateException.class, () -> ScaleBoxRecord.load(data));
+        assertThrows(IllegalStateException.class, () -> ScaleBoxRecord.load(new CompoundTag()));
+    }
 
     private BoxAnchor inside(ScaleBoxRecord.Entry entry) {
         return new BoxAnchor(ScaleBoxTravel.POCKETS, entry.origin(), null, entry.origin(), entry.key().instance());

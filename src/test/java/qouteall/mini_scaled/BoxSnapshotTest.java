@@ -120,8 +120,11 @@ public class BoxSnapshotTest {
 
     @Test
     void savedDataKeepsIdentityAndPreviewAcrossReloads() {
-        var key = new BoxKey(UUID.randomUUID(), 4, DyeColor.CYAN);
-        CompoundTag entry = key.save();
+        CompoundTag entry = new CompoundTag();
+        entry.putUUID("ownerId", UUID.randomUUID());
+        entry.putString("color", "cyan");
+        entry.putInt("size", 4);
+        var key = BoxKey.read(entry);
         entry.putInt("id", 300);
         var level = new BlocksView();
         level.states.put(BlockPos.ZERO, Blocks.DIAMOND_BLOCK.defaultBlockState());

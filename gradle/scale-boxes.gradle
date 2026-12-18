@@ -16,6 +16,8 @@ tasks.register('generateScaleBoxes') {
         def colors = 'white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black'.split(' ')
         def tiers = [4: 'iron_ingot', 8: 'gold_ingot', 16: 'diamond', 32: 'netherite_scrap']
         def recipes = ['mini_scaled:manipulation_wand']
+        writeBoundary(root, 'boundary', false)
+        writeBoundary(root, 'shell', true)
         tiers.each { size, material ->
             writeBadge(root, size.toString())
             colors.each { color ->
@@ -40,6 +42,20 @@ tasks.register('generateScaleBoxes') {
             rewards: [recipes: recipes]
         ])
     }
+}
+
+def writeBoundary(File root, String name, boolean edges) {
+    def image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB)
+    64.times { row ->
+        64.times { column ->
+            int margin = Math.min(Math.min(row, column), Math.min(63 - row, 63 - column))
+            int alpha = edges ? (margin == 0 ? 108 : margin == 1 ? 32 : 10) : 4
+            image.setRGB(column, row, (alpha << 24) | 0xf4fbff)
+        }
+    }
+    def target = new File(root, "assets/mini_scaled/textures/block/${name}.png")
+    target.parentFile.mkdirs()
+    ImageIO.write(image, 'png', target)
 }
 
 def writeBadge(File root, String label) {

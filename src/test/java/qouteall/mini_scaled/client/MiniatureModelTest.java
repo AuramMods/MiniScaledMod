@@ -12,6 +12,7 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.ChunkRenderTypeSet;
 import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.model.data.ModelData;
@@ -44,15 +45,40 @@ class MiniatureModelTest {
     }
 
     @Test
-    void nestedBuildSurvivesReloadAndUpdatesWithoutRecapturingParent() {
-        var outer = new BoxKey(UUID.randomUUID(), 4, DyeColor.WHITE);
-        var inner = new BoxKey(UUID.randomUUID(), 16, DyeColor.CYAN);
-        var boxes = new ListTag();
-        for (var key : List.of(outer, inner)) {
-            var entry = key.save();
-            entry.putInt("id", boxes.size() + 1);
-            boxes.add(entry);
+    void parallaxAndCloseUpRespectScaleAndZoom() {
+        var origin = new BlockPos(-28_672_000, 64, 20_480);
+        for (int size : List.of(4, 8, 16, 32)) {
+            var center = Vec3.atLowerCornerOf(origin).add(size / 2., size / 2., size / 2.);
+            assertEquals(Vec3.ZERO, ExteriorRenderer.eyeOffset(origin, size, center));
+            var offset = ExteriorRenderer.eyeOffset(origin, size, center.add(size / 2., 0, 0));
+            assertEquals(new Vec3(.5, 0, 0), offset);
         }
+        assertTrue(SceneClient.eligible(2, false, false));
+        assertFalse(SceneClient.eligible(2.2, false, false));
+        assertTrue(SceneClient.eligible(2.2, false, true));
+        assertTrue(SceneClient.eligible(48, true, false));
+        assertFalse(SceneClient.eligible(48, false, true));
+        assertFalse(SceneClient.eligible(65, true, true));
+    }
+
+    private static CompoundTag legacyRoom(int id, int size, DyeColor color) {
+        var entry = new CompoundTag();
+        entry.putInt("id", id);
+        entry.putUUID("ownerId", UUID.randomUUID());
+        entry.putInt("size", size);
+        entry.putString("color", color.getName());
+        return entry;
+    }
+
+    @Test
+    void nestedBuildSurvivesReloadAndUpdatesWithoutRecapturingParent() {
+        var parent = legacyRoom(1, 4, DyeColor.WHITE);
+        var child = legacyRoom(2, 16, DyeColor.CYAN);
+        var outer = BoxKey.read(parent);
+        var inner = BoxKey.read(child);
+        var boxes = new ListTag();
+        boxes.add(parent);
+        boxes.add(child);
         var data = new CompoundTag();
         data.put("boxes", boxes);
         var record = ScaleBoxRecord.load(data);
@@ -61,16 +87,19 @@ class MiniatureModelTest {
         var blockPos = record.find(inner).origin().offset(5, 6, 7);
         var state = MiniScaledRegistries.HOST.get().defaultBlockState();
         var host = new ScaleBoxPlaceholderBlockEntity(hostPos, state);
-        host.load(inner.save());
+        host.load(child);
+        assertTrue(host.isLegacy());
         world.states.put(hostPos, state);
         world.entities.put(hostPos, host);
         world.states.put(blockPos, Blocks.STONE.defaultBlockState());
         record.refresh(world, outer);
         record.refresh(world, inner);
+        var revision = record.preview(outer).revision();
         record = ScaleBoxRecord.load(record.save(new CompoundTag()));
         var original = record.preview(outer);
         assertSame(original, record.preview(outer));
         var wire = BoxPreview.decode(outer, original.encode());
+        assertEquals(revision, wire.revision());
         assertEquals(2, wire.snapshots().size());
         var mesh = MiniatureModel.bake(wire, block -> CUBE, null);
         assertEquals(6, mesh.count());
@@ -81,6 +110,7 @@ class MiniatureModelTest {
         world.states.put(blockPos, Blocks.OAK_PLANKS.defaultBlockState());
         record.refresh(world, inner);
         var edited = record.preview(outer);
+        assertNotEquals(revision, edited.revision());
         assertNotEquals(original, edited);
         assertSame(original.snapshots().get(outer), edited.snapshots().get(outer));
         assertEquals(6, MiniatureModel.bake(BoxPreview.decode(outer, edited.encode()), block -> CUBE, null)
