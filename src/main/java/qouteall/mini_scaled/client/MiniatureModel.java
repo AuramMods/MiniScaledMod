@@ -78,9 +78,11 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
 
     @SubscribeEvent
     public static void blockColors(RegisterColorHandlersEvent.Block event) {
-        event.register((state, level, pos, tint) -> level != null && pos != null &&
-            level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host && host.key() != null
-                ? host.key().color().getFireworkColor() : -1, MiniScaledRegistries.HOST.get());
+        event.register((state, level, pos, tint) -> {
+            if (level == null && pos == null && tint == 0) return SceneClient.takeHeldShellTint();
+            return level != null && pos != null && level.getBlockEntity(pos) instanceof ScaleBoxPlaceholderBlockEntity host
+                && host.key() != null ? host.key().color().getFireworkColor() : -1;
+        }, MiniScaledRegistries.HOST.get());
     }
 
     @SubscribeEvent

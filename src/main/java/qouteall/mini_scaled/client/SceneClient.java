@@ -5,6 +5,7 @@ import com.google.common.cache.CacheBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
@@ -12,9 +13,11 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.RenderHighlightEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import qouteall.mini_scaled.BoxKey;
@@ -25,6 +28,7 @@ import qouteall.mini_scaled.ScaleBoxTravel;
 import qouteall.mini_scaled.SceneNetwork;
 import qouteall.mini_scaled.ViewSettings;
 import qouteall.mini_scaled.block.ScaleBoxPlaceholderBlockEntity;
+import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
 
 import java.lang.reflect.Method;
 import java.util.LinkedHashSet;
@@ -39,6 +43,7 @@ public final class SceneClient {
         .weigher((UUID id, BoxPreview preview) -> preview.snapshots().keySet().stream().mapToInt(key -> key.size() * key.size() * key.size()).sum() + 512).build();
     private static final Cache<UUID, Boolean> REQUESTED = CacheBuilder.newBuilder().maximumSize(256).expireAfterWrite(4, TimeUnit.SECONDS).build();
     private static final Set<UUID> queue = new LinkedHashSet<>();
+    private static final ThreadLocal<DyeColor> HELD_SHELL = new ThreadLocal<>();
     private static final Method ZOOM = zoomMethod();
     private static final ExteriorRenderer exterior = new ExteriorRenderer();
     private static final SceneActors interior = new SceneActors();
@@ -63,6 +68,27 @@ public final class SceneClient {
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             return false;
         }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void renderHand(RenderHandEvent event) {
+        ItemStack stack = event.getItemStack();
+        if (!event.isCanceled() && stack.getItem() instanceof ScaleBoxEntranceItem) {
+            HELD_SHELL.set(ScaleBoxEntranceItem.variant(stack).color());
+        } else {
+            HELD_SHELL.remove();
+        }
+    }
+
+    static int takeHeldShellTint() {
+        DyeColor color = HELD_SHELL.get();
+        HELD_SHELL.remove();
+        return color == null ? -1 : color.getFireworkColor();
+    }
+
+    @SubscribeEvent
+    public static void endFrame(TickEvent.RenderTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) HELD_SHELL.remove();
     }
 
     static BoxPreview item(ItemStack stack) {

@@ -1,5 +1,7 @@
 package qouteall.mini_scaled.client;
 
+import net.minecraft.client.color.block.BlockColors;
+import net.minecraft.client.color.item.ItemColors;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
@@ -8,14 +10,20 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.ChunkRenderTypeSet;
+import net.minecraftforge.client.event.RegisterColorHandlersEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
 import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.model.data.ModelData;
+import net.minecraftforge.event.TickEvent;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import qouteall.mini_scaled.BoxKey;
@@ -25,6 +33,7 @@ import qouteall.mini_scaled.BoxSnapshotTest;
 import qouteall.mini_scaled.MiniScaledRegistries;
 import qouteall.mini_scaled.ScaleBoxRecord;
 import qouteall.mini_scaled.block.ScaleBoxPlaceholderBlockEntity;
+import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
 
 import java.util.List;
 import java.util.Map;
@@ -42,6 +51,41 @@ class MiniatureModelTest {
     private static BoxPreview single(BoxSnapshot snapshot) {
         var key = new BoxKey(UUID.randomUUID(), snapshot.size(), DyeColor.WHITE);
         return new BoxPreview(key, Map.of(key, snapshot));
+    }
+
+    private static void renderHand(InteractionHand hand, ItemStack stack) {
+        SceneClient.renderHand(new RenderHandEvent(hand, null, null, 0, 0, 0, 0, 0, stack));
+    }
+
+    @Test
+    void heldBlockShellMatchesTheRenderedStackWithoutRecoloringPlacedBoxes() {
+        var blocks = new BlockColors();
+        var items = new ItemColors();
+        MiniatureModel.blockColors(new RegisterColorHandlersEvent.Block(blocks));
+        MiniatureModel.itemColors(new RegisterColorHandlersEvent.Item(items, blocks));
+        var state = MiniScaledRegistries.HOST.get().defaultBlockState();
+        var level = mock(BlockAndTintGetter.class);
+        var host = new ScaleBoxPlaceholderBlockEntity(BlockPos.ZERO, state);
+        host.load(legacyRoom(1, 8, DyeColor.GREEN));
+        when(level.getBlockEntity(BlockPos.ZERO)).thenReturn(host);
+
+        var red = ScaleBoxEntranceItem.create(8, DyeColor.RED);
+        renderHand(InteractionHand.MAIN_HAND, red);
+        assertEquals(DyeColor.GREEN.getFireworkColor(), blocks.getColor(state, level, BlockPos.ZERO, 0));
+        assertEquals(items.getColor(red, 0), blocks.getColor(state, null, null, 0));
+        assertEquals(-1, blocks.getColor(state, null, null, 0));
+
+        var legacy = new ItemStack(MiniScaledRegistries.LEGACY_ENTRANCE.get());
+        legacy.setTag(legacyRoom(2, 16, DyeColor.BLUE));
+        renderHand(InteractionHand.OFF_HAND, legacy);
+        assertEquals(items.getColor(legacy, 0), blocks.getColor(state, null, null, 0));
+
+        renderHand(InteractionHand.MAIN_HAND, red);
+        renderHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+        assertEquals(-1, blocks.getColor(state, null, null, 0));
+        renderHand(InteractionHand.MAIN_HAND, red);
+        SceneClient.endFrame(new TickEvent.RenderTickEvent(TickEvent.Phase.END, 0));
+        assertEquals(-1, blocks.getColor(state, null, null, 0));
     }
 
     @Test
