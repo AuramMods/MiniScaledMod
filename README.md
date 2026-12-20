@@ -47,7 +47,7 @@ Edit `config/mini_scaled-client.toml` on each client. These settings do not affe
 
 | Setting | Default | Effect |
 |---|---|---|
-| `exterior` | `"CINEMATIC"` | `"CLEAR"` uses full resolution. `"CINEMATIC"` softens only the outside scene. Both sample motion every two ticks. `"PERFORMANCE"` samples every five ticks and reuses frames between draws at up to 20 Hz. `"STATIC"` keeps one scene sample per visit, releases the live feed and disables live close-ups. |
+| `exterior` | `"CINEMATIC"` | `"CLEAR"` uses full resolution. `"CINEMATIC"` softens only the outside scene. Both sample motion every two ticks. `"PERFORMANCE"` samples every five ticks and limits redraws to 20 Hz while the camera is still. Moving or turning redraws the view immediately. `"STATIC"` keeps one scene sample per visit, releases the live feed and disables live close-ups. |
 | `blur` | `0.7` | Range 0 to 3. Higher values render the exterior at lower resolution and smooth it on enlargement. Performance mode uses at most half resolution per axis. Clear mode ignores this setting. |
 | `closeUp` | `true` | Set to `false` to keep placed boxes on baked models only. |
 

@@ -34,6 +34,7 @@ import qouteall.mini_scaled.ViewSettings;
 final class ExteriorRenderer {
     private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     private static final float CLIP_OVERSCAN = 1.01f;
+    private static final float BACKDROP_DISTANCE = 128;
     private final SceneActors actors = new SceneActors();
     private TextureTarget target;
     private BoxKey room;
@@ -47,6 +48,7 @@ final class ExteriorRenderer {
     private Quaternionf rotation;
     private long update;
     private long lastDraw;
+    private ExteriorView projected;
 
     void receive(BoxKey key, CompoundTag tag) {
         var game = Minecraft.getInstance();
@@ -67,6 +69,7 @@ final class ExteriorRenderer {
             landscape = tag.getCompound("landscape");
             if (mesh != null) mesh.close();
             mesh = null;
+            projected = null;
         }
     }
 
@@ -75,6 +78,7 @@ final class ExteriorRenderer {
         if (target != null) target.destroyBuffers();
         mesh = null;
         target = null;
+        projected = null;
     }
 
     void close() {
@@ -98,10 +102,18 @@ final class ExteriorRenderer {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             boolean ready = inside && landscape != null;
             if (ready) project(game, event);
-            backdrop(event, ready ? target : null, inside ? room.size() : 32);
+            backdrop(event, ready ? target : null);
+            if (ready) mesh.drawDepth(projected, RenderType.entityCutout(WHITE));
         } else if (inside && event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             edges(game, event);
         }
+    }
+
+    private ExteriorView view(Minecraft game, RenderLevelStageEvent event) {
+        float progress = Mth.clamp((game.level.getGameTime() - update + event.getPartialTick()) / Math.max(1, ViewSettings.rate()), 0, 1);
+        return ExteriorView.create(event.getPoseStack().last(), event.getProjectionMatrix(), room.size(),
+            eyeOffset(origin, room.size(), event.getCamera().getPosition()), before.lerp(center, progress),
+            previous.slerp(rotation, progress, new Quaternionf()), Vec3.atLowerCornerOf(BlockPos.of(landscape.getLong("start"))));
     }
 
     private void project(Minecraft game, RenderLevelStageEvent event) {
@@ -114,7 +126,10 @@ final class ExteriorRenderer {
         int height = Math.max(1, (int) (main.height / divisor));
         boolean resize = target == null || target.width != width || target.height != height;
         long now = System.nanoTime();
-        if (!resize && mode == ViewSettings.Mode.PERFORMANCE && now - lastDraw < 50_000_000L) return;
+        var view = view(game, event);
+        if (!resize && mode == ViewSettings.Mode.PERFORMANCE && now - lastDraw < 50_000_000L && view.sameCamera(projected)) return;
+        var projection = RenderSystem.getProjectionMatrix();
+        var sorting = RenderSystem.getVertexSorting();
         try {
             RenderSystem.colorMask(true, true, true, true);
             RenderSystem.depthMask(true);
@@ -123,9 +138,12 @@ final class ExteriorRenderer {
                 target = new TextureTarget(width, height, true, Minecraft.ON_OSX);
                 target.setFilterMode(GL11.GL_LINEAR);
             }
-            draw(game, event);
+            RenderSystem.setProjectionMatrix(view.unlimitedProjection(), sorting);
+            draw(game, view, event.getPartialTick());
+            projected = view;
             lastDraw = now;
         } finally {
+            RenderSystem.setProjectionMatrix(projection, sorting);
             main.bindWrite(true);
             RenderSystem.enableDepthTest();
             RenderSystem.depthMask(true);
@@ -135,7 +153,7 @@ final class ExteriorRenderer {
         }
     }
 
-    private static void backdrop(RenderLevelStageEvent event, TextureTarget scene, int size) {
+    private static void backdrop(RenderLevelStageEvent event, TextureTarget scene) {
         var solid = RenderType.entitySolid(WHITE);
         int texture = RenderSystem.getShaderTexture(0);
         float fogStart = RenderSystem.getShaderFogStart();
@@ -152,7 +170,7 @@ final class ExteriorRenderer {
             float[] color = scene == null ? RenderSystem.getShaderFogColor() : RenderSystem.getShaderColor();
             var builder = Tesselator.getInstance().getBuilder();
             builder.begin(solid.mode(), solid.format());
-            backdropQuad(builder, projection, pose, size, color);
+            backdropQuad(builder, projection, pose, color);
             BufferUploader.drawWithShader(builder.end());
         } finally {
             solid.clearRenderState();
@@ -162,9 +180,8 @@ final class ExteriorRenderer {
         }
     }
 
-    static void backdropQuad(VertexConsumer vertices, Matrix4f projection, PoseStack.Pose pose, int size, float[] color) {
-        float behindRoom = size * 2 + 4;
-        float depth = projection.transformProject(new Vector3f(0, 0, -behindRoom)).z;
+    static void backdropQuad(VertexConsumer vertices, Matrix4f projection, PoseStack.Pose pose, float[] color) {
+        float depth = Math.min(.99995f, projection.transformProject(new Vector3f(0, 0, -BACKDROP_DISTANCE)).z);
         var inverse = projection.invert(new Matrix4f());
         for (int corner = 0; corner < 4; corner++) {
             float horizontal = corner == 1 || corner == 2 ? CLIP_OVERSCAN : -CLIP_OVERSCAN;
@@ -176,14 +193,7 @@ final class ExteriorRenderer {
         }
     }
 
-    private void draw(Minecraft game, RenderLevelStageEvent event) {
-        float partial = event.getPartialTick();
-        float progress = Mth.clamp((game.level.getGameTime() - update + partial) / Math.max(1, ViewSettings.rate()), 0, 1);
-        Vec3 interpolated = before.lerp(center, progress);
-        var orientation = previous.slerp(rotation, progress, new Quaternionf());
-        Vec3 local = eyeOffset(origin, room.size(), event.getCamera().getPosition());
-        var vector = orientation.transform(local.toVector3f());
-        Vec3 eye = interpolated.add(vector.x, vector.y, vector.z);
+    private void draw(Minecraft game, ExteriorView view, float partial) {
         int sky = frame.getInt("sky");
         float time = frame.getFloat("time");
         float rain = frame.getFloat("rain");
@@ -196,29 +206,13 @@ final class ExteriorRenderer {
         RenderSystem.depthMask(true);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        var pose = event.getPoseStack();
-        pose.pushPose();
-        try {
-            pose.mulPose(orientation.conjugate());
-            if (!frame.getBoolean("ceiling")) sky(pose, time, rain, game.level.getGameTime() + partial);
-            Vec3 relative = Vec3.atLowerCornerOf(BlockPos.of(landscape.getLong("start"))).subtract(eye);
-            pose.pushPose();
-            pose.translate(relative.x, relative.y, relative.z);
-            float light = .42f + .58f * day;
-            RenderSystem.setShaderColor(light, light, light, 1);
-            mesh.draw(pose, event.getProjectionMatrix(), false);
-            pose.popPose();
-            RenderSystem.setShaderColor(1, 1, 1, 1);
-            actors.draw(pose, eye, partial);
-        } finally {
-            pose.popPose();
-        }
-        if (landscape.contains("deck")) {
-            pose.pushPose();
-            pose.translate(-16.5 - local.x, -16.5 - local.y, -16.5 - local.z);
-            mesh.draw(pose, event.getProjectionMatrix(), true);
-            pose.popPose();
-        }
+        if (!frame.getBoolean("ceiling")) sky(view.world(), time, rain, game.level.getGameTime() + partial);
+        float light = .42f + .58f * day;
+        RenderSystem.setShaderColor(light, light, light, 1);
+        mesh.drawTerrain(view.terrain());
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        actors.draw(view.world(), view.eye(), partial);
+        mesh.drawDeck(view.deck());
     }
 
     private void sky(PoseStack pose, float time, float rain, float clock) {

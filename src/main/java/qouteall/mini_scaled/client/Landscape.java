@@ -3,10 +3,13 @@ package qouteall.mini_scaled.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.material.MapColor;
@@ -41,7 +44,7 @@ final class Landscape implements AutoCloseable {
         if (preview == null) return null;
         var mesh = MiniatureModel.bake(preview);
         var builder = new BufferBuilder(65536);
-        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.NEW_ENTITY);
         for (var layer : mesh.layers().values()) {
             for (var quad : layer) {
                 float shade = switch (quad.getDirection()) {
@@ -56,7 +59,9 @@ final class Landscape implements AutoCloseable {
                     builder.vertex(Float.intBitsToFloat(vertices[index]) * 32, Float.intBitsToFloat(vertices[index + 1]) * 32,
                             Float.intBitsToFloat(vertices[index + 2]) * 32)
                         .color((int) ((color & 255) * shade), (int) ((color >> 8 & 255) * shade), (int) ((color >> 16 & 255) * shade), color >>> 24)
-                        .uv(Float.intBitsToFloat(vertices[index + 4]), Float.intBitsToFloat(vertices[index + 5])).endVertex();
+                        .uv(Float.intBitsToFloat(vertices[index + 4]), Float.intBitsToFloat(vertices[index + 5]))
+                        .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(LightTexture.FULL_BRIGHT)
+                        .normal(quad.getDirection().getStepX(), quad.getDirection().getStepY(), quad.getDirection().getStepZ()).endVertex();
                 }
             }
         }
@@ -99,20 +104,51 @@ final class Landscape implements AutoCloseable {
         return upload(builder);
     }
 
-    void draw(PoseStack pose, Matrix4f projection, boolean hull) {
-        if (!hull && surface != null) {
+    void drawTerrain(Matrix4f terrainView) {
+        if (surface != null) {
             RenderSystem.disableCull();
-            surface.bind();
-            surface.drawWithShader(pose.last().pose(), projection, GameRenderer.getPositionColorShader());
-            RenderSystem.enableCull();
+            try {
+                draw(surface, terrainView, RenderSystem.getProjectionMatrix(), GameRenderer.getPositionColorShader());
+            } finally {
+                RenderSystem.enableCull();
+            }
+        }
+        RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
+        draw(terrain, terrainView, RenderSystem.getProjectionMatrix(), GameRenderer.getPositionColorTexShader());
+    }
+
+    void drawDeck(Matrix4f deckView) {
+        if (deck == null) return;
+        RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
+        draw(deck, deckView, RenderSystem.getProjectionMatrix(), GameRenderer.getPositionColorTexShader());
+    }
+
+    void drawDepth(ExteriorView view, RenderType cutout) {
+        int texture = RenderSystem.getShaderTexture(0);
+        cutout.setupRenderState();
+        try {
+            RenderSystem.colorMask(false, false, false, false);
+            RenderSystem.depthMask(true);
+            RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
+            var shader = RenderSystem.getShader();
+            draw(terrain, view.terrain(), view.projection(), shader);
+            draw(deck, view.deck(), view.projection(), shader);
+        } finally {
+            RenderSystem.colorMask(true, true, true, true);
+            cutout.clearRenderState();
+            RenderSystem.setShaderTexture(0, texture);
+            RenderSystem.enableDepthTest();
+        }
+    }
+
+    private static void draw(VertexBuffer buffer, Matrix4f transform, Matrix4f projection, ShaderInstance shader) {
+        if (buffer == null) return;
+        buffer.bind();
+        try {
+            buffer.drawWithShader(transform, projection, shader);
+        } finally {
             VertexBuffer.unbind();
         }
-        var buffer = hull ? deck : terrain;
-        if (buffer == null) return;
-        RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
-        buffer.bind();
-        buffer.drawWithShader(pose.last().pose(), projection, GameRenderer.getPositionColorTexShader());
-        VertexBuffer.unbind();
     }
 
     @Override

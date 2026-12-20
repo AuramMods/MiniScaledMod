@@ -6,24 +6,106 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExteriorRendererTest {
+    private static final Vec3 START = new Vec3(19000000, 60, -20000000);
+    private static final Vec3 CENTER = START.add(16.5, 16.5, 16.5);
+
     @ParameterizedTest
     @ValueSource(ints = {4, 8, 16, 32})
-    void opaqueBackdropCoversTheViewportBehindTheWholeRoom(int size) {
-        var projection = new Matrix4f().perspective(1.3f, 1744f / 891, .05f, 128)
+    void exteriorAndDeckMeetRoomAtSamePixelAndDepthDuringBobbing(int size) {
+        var origin = new BlockPos(512, 64, 2048);
+        var eye = Vec3.atLowerCornerOf(origin).add(size / 2.0 + .25, 1.62, size / 2.0);
+        var local = ExteriorRenderer.eyeOffset(origin, size, eye);
+        var orientation = new Quaternionf().rotationXYZ(.18f, -.46f, .1f);
+        var wall = new Vector3f(.125f, 0, -.5f);
+        var terrainPoint = orientation.transform(new Vector3f(wall)).add(16.5f, 16.5f, 16.5f);
+        var deckPoint = new Vector3f(wall).add(16.5f, 16.5f, 16.5f);
+        var roomPoint = wall.mul(size).sub(.25f, 1.62f - size * .5f, 0);
+        var bob = new Matrix4f().translate(.04f, -.08f, 0).rotateZ(.07f).rotateX(.03f);
+        for (boolean bobInPose : new boolean[]{false, true}) {
+            var camera = new PoseStack();
+            var projection = new Matrix4f().perspective(1.3f, 1.6f, .05f, 128);
+            if (bobInPose) camera.mulPoseMatrix(bob);
+            else projection.mul(bob);
+            camera.mulPose(new Quaternionf().rotationXYZ(-.3f, .13f, 0));
+            var originalPose = new Matrix4f(camera.last().pose());
+            var originalProjection = new Matrix4f(projection);
+            var view = ExteriorView.create(camera.last(), projection, size, local, CENTER, orientation, START);
+            var expected = originalProjection.mul(originalPose, new Matrix4f()).transformProject(new Vector3f(roomPoint));
+            assertProjection(expected, view, view.terrain(), terrainPoint);
+            assertProjection(expected, view, view.deck(), deckPoint);
+            assertEquals(originalPose, camera.last().pose());
+            assertEquals(originalProjection, projection);
+        }
+    }
+
+    private static void assertProjection(Vector3f expected, ExteriorView view, Matrix4f transform, Vector3f point) {
+        var position = transform.transformPosition(new Vector3f(point));
+        var depth = view.projection().transformProject(new Vector3f(position));
+        var color = view.unlimitedProjection().transformProject(position);
+        assertEquals(expected.x, color.x, .00002f);
+        assertEquals(expected.y, color.y, .00002f);
+        assertEquals(expected.x, depth.x, .00002f);
+        assertEquals(expected.y, depth.y, .00002f);
+        assertEquals(expected.z, depth.z, .00002f);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {4, 8, 16, 32})
+    void depthReprojectsNearAndFarTerrainAcrossAStrafe(int size) {
+        var camera = new PoseStack();
+        var projection = new Matrix4f().perspective(1.3f, 1.6f, .05f, 192);
+        var first = ExteriorView.create(camera.last(), projection, size, Vec3.ZERO, CENTER, new Quaternionf(), START);
+        var strafe = new Vec3(.25 / size, 0, 0);
+        var next = ExteriorView.create(camera.last(), projection, size, strafe, CENTER, new Quaternionf(), START);
+        assertFalse(next.sameCamera(first));
+        for (float distance : new float[]{.5f, 3f}) {
+            var point = new Vector3f(16.5f, 16.5f, 16.5f - distance);
+            var screen = projection.transformProject(first.terrain().transformPosition(new Vector3f(point)));
+            var reconstructed = projection.invert(new Matrix4f()).transformProject(screen);
+            var predicted = projection.transformProject(reconstructed.sub(.25f, 0, 0));
+            var actual = next.unlimitedProjection().transformProject(next.terrain().transformPosition(point));
+            assertEquals(-.25f * projection.m00() / (size * distance), actual.x, .00001f);
+            assertEquals(predicted.x, actual.x, .00001f);
+        }
+    }
+
+    @Test
+    void distantColorSurvivesShortRenderDistanceAndCacheTracksBothBobPaths() {
+        var camera = new PoseStack();
+        var projection = new Matrix4f().perspective(1.3f, 1.6f, .05f, 128);
+        var first = ExteriorView.create(camera.last(), projection, 32, Vec3.ZERO, CENTER, new Quaternionf(), START);
+        var point = first.terrain().transformPosition(new Vector3f(16.5f, 16.5f, .5f));
+        assertTrue(first.projection().transformProject(new Vector3f(point)).z > 1);
+        assertTrue(first.unlimitedProjection().transformProject(point).z < 1);
+        assertTrue(first.sameCamera(ExteriorView.create(camera.last(), projection, 32, Vec3.ZERO, CENTER, new Quaternionf(), START)));
+        camera.translate(0, -.07, 0);
+        assertFalse(first.sameCamera(ExteriorView.create(camera.last(), projection, 32, Vec3.ZERO, CENTER, new Quaternionf(), START)));
+        projection.translate(.05f, 0, 0);
+        assertFalse(first.sameCamera(ExteriorView.create(new PoseStack().last(), projection, 32, Vec3.ZERO, CENTER, new Quaternionf(), START)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {128, 192, 512, 2048})
+    void opaqueBackdropCoversTheViewportBehindTheWholeRoom(int farPlane) {
+        var projection = new Matrix4f().perspective(1.3f, 1744f / 891, .05f, farPlane)
             .translate(.04f, -.08f, 0).rotateZ(.07f).rotateX(.03f);
         var original = new Matrix4f(projection);
         var format = DefaultVertexFormat.NEW_ENTITY;
         var builder = new BufferBuilder(256);
         builder.begin(VertexFormat.Mode.QUADS, format);
-        ExteriorRenderer.backdropQuad(builder, projection, new PoseStack().last(), size, new float[]{1, 1, 1, 1});
+        ExteriorRenderer.backdropQuad(builder, projection, new PoseStack().last(), new float[]{1, 1, 1, 1});
         var quad = builder.end();
         try {
             assertEquals(original, projection);
@@ -32,7 +114,8 @@ class ExteriorRendererTest {
             for (int corner = 0; corner < 4; corner++) {
                 int start = corner * format.getVertexSize();
                 var position = new Vector3f(start, data);
-                assertTrue(-position.z > Math.sqrt(3) * size + 4);
+                assertTrue(-position.z > Math.sqrt(3) * 32 + 4);
+                assertTrue(position.length() < 512 - 32);
                 var clip = projection.transformProject(position);
                 assertTrue(clip.z < 1);
                 assertTrue(corner == 0 || corner == 3 ? clip.x < -1 : clip.x > 1);
