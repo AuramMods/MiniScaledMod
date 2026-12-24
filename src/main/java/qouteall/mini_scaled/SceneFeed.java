@@ -54,6 +54,7 @@ public final class SceneFeed {
         BoxKey outside;
         BoxKey inside;
         long revision = -1;
+        final BackgroundFeed background = new BackgroundFeed();
         final Lease inward = new Lease();
     }
 
@@ -119,7 +120,10 @@ public final class SceneFeed {
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             var viewer = ScaleBoxRecord.get(player.getServer()).scenes.viewers.remove(player.getUUID());
-            if (viewer != null) viewer.inward.release();
+            if (viewer != null) {
+                viewer.inward.release();
+                viewer.background.clear(player);
+            }
         }
     }
 
@@ -128,6 +132,7 @@ public final class SceneFeed {
         if (event.getEntity() instanceof ServerPlayer player) {
             var viewer = ScaleBoxRecord.get(player.getServer()).scenes.viewer(player);
             viewer.focus = null;
+            viewer.background.clear(player);
             viewer.inward.release();
         }
     }
@@ -144,6 +149,7 @@ public final class SceneFeed {
             var room = player.level().dimension() == ScaleBoxTravel.POCKETS ? record.find(record.containing(player.blockPosition())) : null;
             if (record.active(room) && record.evacuation(player.getUUID()) == null) {
                 if (!room.key().equals(viewer.outside)) {
+                    viewer.background.clear(player);
                     viewer.outside = room.key();
                     viewer.revision = -1;
                 }
@@ -153,6 +159,7 @@ public final class SceneFeed {
                     if (viewer.revision < 0 || viewer.rate > 0 && tick % viewer.rate == 0) scene.send(server, player, room, viewer, tick);
                 }
             } else if (viewer.outside != null) {
+                viewer.background.clear(player);
                 viewer.outside = null;
                 SceneNetwork.send(player, new CompoundTag());
             }
@@ -262,6 +269,9 @@ public final class SceneFeed {
             lease.renew(level, block);
             if (!level.hasChunkAt(block) || !level.hasChunkAt(host.storage()) || !(level.getBlockEntity(host.storage()) instanceof ScaleBoxPlaceholderBlockEntity actual)
                 || !entry.key().equals(actual.previewKey())) return;
+            boolean distant = host.parent() == null && level.dimension() != ScaleBoxTravel.POCKETS;
+            if (distant && viewer.rate != 0) viewer.background.update(player, level.dimension().location(), new ChunkPos(block));
+            else viewer.background.clear(player);
             boolean moved = !host.equals(anchor) || start == null || !start.offset(16, 16, 16).closerThan(block, 5);
             if (moved || tick - sampled >= 10) {
                 sampled = tick;
@@ -276,6 +286,11 @@ public final class SceneFeed {
                     deck = hull;
                     surface = heights;
                     landscape = new CompoundTag();
+                    if (distant) {
+                        landscape.putString("dimension", level.dimension().location().toString());
+                        landscape.putInt("minY", level.getMinBuildHeight());
+                        landscape.putInt("maxY", level.getMaxBuildHeight());
+                    }
                     landscape.putLong("start", start.asLong());
                     landscape.put("terrain", ground.encode());
                     if (deck != null) landscape.put("deck", deck.encode());

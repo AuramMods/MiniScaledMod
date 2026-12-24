@@ -12,6 +12,8 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.material.MapColor;
 import org.joml.Matrix4f;
 import qouteall.mini_scaled.BoxKey;
@@ -24,9 +26,10 @@ final class Landscape implements AutoCloseable {
 
     Landscape(BoxKey room, CompoundTag landscape) {
         var key = new BoxKey(room.instance(), 32, room.color());
-        terrain = blocks(key, landscape.getCompound("terrain"));
-        deck = blocks(key, landscape.getCompound("deck"));
-        surface = ground(landscape.getIntArray("surface"));
+        var preview = BoxPreview.decode(key, landscape.getCompound("terrain"));
+        terrain = blocks(preview);
+        deck = blocks(BoxPreview.decode(key, landscape.getCompound("deck")));
+        surface = ground(landscape.getIntArray("surface"), preview);
     }
 
     private static VertexBuffer upload(BufferBuilder builder) {
@@ -39,8 +42,7 @@ final class Landscape implements AutoCloseable {
         return buffer;
     }
 
-    private static VertexBuffer blocks(BoxKey key, CompoundTag tag) {
-        var preview = BoxPreview.decode(key, tag);
+    private static VertexBuffer blocks(BoxPreview preview) {
         if (preview == null) return null;
         var mesh = MiniatureModel.bake(preview);
         var builder = new BufferBuilder(65536);
@@ -68,43 +70,72 @@ final class Landscape implements AutoCloseable {
         return upload(builder);
     }
 
-    private static VertexBuffer ground(int[] cells) {
-        if (cells.length != 1024) return null;
+    private static VertexBuffer ground(int[] cells, BoxPreview preview) {
         var builder = new BufferBuilder(32768);
-        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.NEW_ENTITY);
+        // A 2x2 water sample can cover a solid shoreline or the entrance itself.
+        // Inside the snapshot use only actual liquid cells, below the block lip.
+        if (preview != null) {
+            var blocks = preview.snapshots().get(preview.root());
+            for (int z = 0; z < 32; z++) {
+                for (int x = 0; x < 32; x++) {
+                    for (int y = 31; y >= 0; y--) {
+                        var state = blocks.at(x, y, z);
+                        if (!state.liquid()) continue;
+                        var above = blocks.at(x, y + 1, z);
+                        if (above != null && above.liquid()) continue;
+                        int color = 0xff000000 | state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+                        top(builder, x, y + state.getFluidState().getOwnHeight(), z, 1, color);
+                    }
+                }
+            }
+        }
+        if (cells.length != 1024) return upload(builder);
         for (int index = 0; index < cells.length; index++) {
             if (cells[index] == 0) continue;
             int column = index % 32 * 2 - 16;
             int depth = index / 32 * 2 - 16;
             int top = cells[index] >> 16;
-            boolean liquid = (cells[index] & 256) != 0;
-            if (!liquid && column >= 0 && column < 32 && depth >= 0 && depth < 32 && top >= 0 && top <= 32) continue;
+            if (insideSnapshot(column, top, depth)) continue;
             int rgb = MapColor.byId((cells[index] & 255) - 1).col;
             int color = 0xff000000 | rgb;
-            builder.vertex(column, top, depth).color(color).endVertex();
-            builder.vertex(column, top, depth + 2).color(color).endVertex();
-            builder.vertex(column + 2, top, depth + 2).color(color).endVertex();
-            builder.vertex(column + 2, top, depth).color(color).endVertex();
+            top(builder, column, top, depth, 2, color);
             int side = 0xff000000 | (rgb & 0xfefefe) >> 1;
             if (index % 32 != 31 && cells[index + 1] != 0) {
                 int adjacent = cells[index + 1] >> 16;
-                builder.vertex(column + 2, top, depth).color(side).endVertex();
-                builder.vertex(column + 2, adjacent, depth).color(side).endVertex();
-                builder.vertex(column + 2, adjacent, depth + 2).color(side).endVertex();
-                builder.vertex(column + 2, top, depth + 2).color(side).endVertex();
+                groundVertex(builder, column + 2, top, depth, side);
+                groundVertex(builder, column + 2, adjacent, depth, side);
+                groundVertex(builder, column + 2, adjacent, depth + 2, side);
+                groundVertex(builder, column + 2, top, depth + 2, side);
             }
             if (index < 992 && cells[index + 32] != 0) {
                 int adjacent = cells[index + 32] >> 16;
-                builder.vertex(column, top, depth + 2).color(side).endVertex();
-                builder.vertex(column, adjacent, depth + 2).color(side).endVertex();
-                builder.vertex(column + 2, adjacent, depth + 2).color(side).endVertex();
-                builder.vertex(column + 2, top, depth + 2).color(side).endVertex();
+                groundVertex(builder, column, top, depth + 2, side);
+                groundVertex(builder, column, adjacent, depth + 2, side);
+                groundVertex(builder, column + 2, adjacent, depth + 2, side);
+                groundVertex(builder, column + 2, top, depth + 2, side);
             }
         }
         return upload(builder);
     }
 
-    void drawTerrain(Matrix4f terrainView) {
+    static boolean insideSnapshot(int x, int top, int z) {
+        return x >= 0 && x < 32 && z >= 0 && z < 32 && top >= 0 && top <= 32;
+    }
+
+    private static void top(BufferBuilder builder, int x, float y, int z, int width, int color) {
+        groundVertex(builder, x, y, z, color);
+        groundVertex(builder, x, y, z + width, color);
+        groundVertex(builder, x + width, y, z + width, color);
+        groundVertex(builder, x + width, y, z, color);
+    }
+
+    private static void groundVertex(BufferBuilder builder, int x, float y, int z, int color) {
+        builder.vertex(x, y, z).color(color).uv(.5f, .5f).overlayCoords(OverlayTexture.NO_OVERLAY)
+            .uv2(LightTexture.FULL_BRIGHT).normal(0, 1, 0).endVertex();
+    }
+
+    void drawSurface(Matrix4f terrainView) {
         if (surface != null) {
             RenderSystem.disableCull();
             try {
@@ -113,6 +144,9 @@ final class Landscape implements AutoCloseable {
                 RenderSystem.enableCull();
             }
         }
+    }
+
+    void drawTerrain(Matrix4f terrainView) {
         RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
         draw(terrain, terrainView, RenderSystem.getProjectionMatrix(), GameRenderer.getPositionColorTexShader());
     }
@@ -123,18 +157,22 @@ final class Landscape implements AutoCloseable {
         draw(deck, deckView, RenderSystem.getProjectionMatrix(), GameRenderer.getPositionColorTexShader());
     }
 
-    void drawDepth(ExteriorView view, RenderType cutout) {
+    void drawNear(ExteriorView view, RenderType cutout) {
         int texture = RenderSystem.getShaderTexture(0);
+        float fog = RenderSystem.getShaderFogStart();
         cutout.setupRenderState();
         try {
-            RenderSystem.colorMask(false, false, false, false);
+            RenderSystem.colorMask(true, true, true, true);
             RenderSystem.depthMask(true);
-            RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
+            RenderSystem.setShaderFogStart(Float.MAX_VALUE);
             var shader = RenderSystem.getShader();
+            // The cutout state binds white for the color-only heightfield.
+            draw(surface, view.terrain(), view.projection(), shader);
+            RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
             draw(terrain, view.terrain(), view.projection(), shader);
             draw(deck, view.deck(), view.projection(), shader);
         } finally {
-            RenderSystem.colorMask(true, true, true, true);
+            RenderSystem.setShaderFogStart(fog);
             cutout.clearRenderState();
             RenderSystem.setShaderTexture(0, texture);
             RenderSystem.enableDepthTest();

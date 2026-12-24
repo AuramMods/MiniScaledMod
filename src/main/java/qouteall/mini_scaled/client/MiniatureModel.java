@@ -192,9 +192,11 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
                                 if (!render(child, transform.nested(column, row, depth, child.size()), level + 1)) return false;
                                 if (count != before) continue;
                             }
+                            // Missing or recursive child: bake the shell model explicitly,
+                            // even though the physical room barrier is invisible in-world.
                             state = MiniScaledRegistries.BARRIER.get().defaultBlockState();
-                        }
-                        if (state.getRenderShape() != RenderShape.MODEL || unsupported.contains(state)) continue;
+                        } else if (state.getRenderShape() != RenderShape.MODEL) continue;
+                        if (unsupported.contains(state)) continue;
                         try {
                             if (!add(snapshot, transform, state, column, row, depth)) return false;
                         } catch (RuntimeException incompatible) {

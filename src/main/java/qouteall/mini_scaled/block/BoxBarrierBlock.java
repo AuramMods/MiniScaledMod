@@ -9,6 +9,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.GlassBlock;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.PushReaction;
@@ -18,6 +19,13 @@ import qouteall.mini_scaled.ScaleBoxTravel;
 public final class BoxBarrierBlock extends GlassBlock {
     public BoxBarrierBlock() {
         super(Properties.of().strength(-1, 3600000).pushReaction(PushReaction.BLOCK).noOcclusion().noLootTable());
+    }
+
+    // The client draws the twelve edges. A translucent cube here would put a second
+    // depth surface exactly on the projected floor and in front of every sight line.
+    @Override
+    public RenderShape getRenderShape(BlockState state) {
+        return RenderShape.INVISIBLE;
     }
 
     @Override

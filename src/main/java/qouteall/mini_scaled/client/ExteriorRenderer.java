@@ -9,7 +9,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -36,6 +35,7 @@ final class ExteriorRenderer {
     private static final float CLIP_OVERSCAN = 1.01f;
     private static final float BACKDROP_DISTANCE = 128;
     private final SceneActors actors = new SceneActors();
+    private final ExteriorLods lods = new ExteriorLods();
     private TextureTarget target;
     private BoxKey room;
     private BlockPos origin;
@@ -74,6 +74,7 @@ final class ExteriorRenderer {
     }
 
     void reload() {
+        lods.close();
         if (mesh != null) mesh.close();
         if (target != null) target.destroyBuffers();
         mesh = null;
@@ -103,7 +104,10 @@ final class ExteriorRenderer {
             boolean ready = inside && landscape != null;
             if (ready) project(game, event);
             backdrop(event, ready ? target : null);
-            if (ready) mesh.drawDepth(projected, RenderType.entityCutout(WHITE));
+            if (ready) {
+                mesh.drawNear(projected, RenderType.entityCutout(WHITE));
+                actors.draw(projected.world(), projected.eye(), event.getPartialTick());
+            }
         } else if (inside && event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             edges(game, event);
         }
@@ -128,7 +132,7 @@ final class ExteriorRenderer {
         long now = System.nanoTime();
         var view = view(game, event);
         if (!resize && mode == ViewSettings.Mode.PERFORMANCE && now - lastDraw < 50_000_000L && view.sameCamera(projected)) return;
-        var projection = RenderSystem.getProjectionMatrix();
+        var projection = new Matrix4f(RenderSystem.getProjectionMatrix());
         var sorting = RenderSystem.getVertexSorting();
         try {
             RenderSystem.colorMask(true, true, true, true);
@@ -138,7 +142,6 @@ final class ExteriorRenderer {
                 target = new TextureTarget(width, height, true, Minecraft.ON_OSX);
                 target.setFilterMode(GL11.GL_LINEAR);
             }
-            RenderSystem.setProjectionMatrix(view.unlimitedProjection(), sorting);
             draw(game, view, event.getPartialTick());
             projected = view;
             lastDraw = now;
@@ -206,49 +209,22 @@ final class ExteriorRenderer {
         RenderSystem.depthMask(true);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        if (!frame.getBoolean("ceiling")) sky(view.world(), time, rain, game.level.getGameTime() + partial);
+        if (!frame.getBoolean("ceiling")) ExteriorSky.draw(view, time, rain, game.level.getGameTime() % 10000 + partial, sky, day);
         float light = .42f + .58f * day;
+        // Voxy owns scratch depth in host units. Start the scaled scene with fresh
+        // depth even when the destination is still warming up.
+        if (ViewSettings.MODE.get() == ViewSettings.Mode.STATIC) lods.close();
+        else lods.draw(room.instance(), landscape, view, target, light);
+        target.bindWrite(true);
+        RenderSystem.depthMask(true);
+        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         RenderSystem.setShaderColor(light, light, light, 1);
+        RenderSystem.setProjectionMatrix(view.distantProjection(), RenderSystem.getVertexSorting());
+        mesh.drawSurface(view.terrain());
         mesh.drawTerrain(view.terrain());
         RenderSystem.setShaderColor(1, 1, 1, 1);
-        actors.draw(view.world(), view.eye(), partial);
         mesh.drawDeck(view.deck());
-    }
-
-    private void sky(PoseStack pose, float time, float rain, float clock) {
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        RenderSystem.disableCull();
-        RenderSystem.depthMask(false);
-        var builder = Tesselator.getInstance().getBuilder();
-        builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        pose.pushPose();
-        pose.mulPose(Axis.YP.rotationDegrees(-90));
-        pose.mulPose(Axis.XP.rotation(time * Mth.TWO_PI));
-        for (int side : new int[]{-1, 1}) {
-            int color = side == 1 ? 0xffffedbd : 0xffdae6fc;
-            var matrix = pose.last().pose();
-            builder.vertex(matrix, -5, 48 * side, -5).color(color).endVertex();
-            builder.vertex(matrix, -5, 48 * side, 5).color(color).endVertex();
-            builder.vertex(matrix, 5, 48 * side, 5).color(color).endVertex();
-            builder.vertex(matrix, 5, 48 * side, -5).color(color).endVertex();
-        }
-        pose.popPose();
-        if (rain > 0) {
-            var matrix = pose.last().pose();
-            for (int index = 0; index < 192; index++) {
-                float column = index * 37 % 113 / 7f - 8;
-                float depth = index * 89 % 127 / 8f - 8;
-                float row = 6 - (index * 7 + clock * .65f) % 12;
-                int color = (int) (100 * rain) << 24 | 0xc2d9ff;
-                builder.vertex(matrix, column, row, depth).color(color).endVertex();
-                builder.vertex(matrix, column + .025f, row, depth + .025f).color(color).endVertex();
-                builder.vertex(matrix, column + .025f, row - .5f, depth + .025f).color(color).endVertex();
-                builder.vertex(matrix, column, row - .5f, depth).color(color).endVertex();
-            }
-        }
-        BufferUploader.drawWithShader(builder.end());
-        RenderSystem.enableCull();
-        RenderSystem.depthMask(true);
+        actors.draw(view.world(), view.eye(), partial);
     }
 
     private void edges(Minecraft game, RenderLevelStageEvent event) {
