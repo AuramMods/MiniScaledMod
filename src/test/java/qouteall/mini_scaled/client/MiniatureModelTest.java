@@ -35,9 +35,11 @@ import qouteall.mini_scaled.ScaleBoxRecord;
 import qouteall.mini_scaled.block.ScaleBoxPlaceholderBlockEntity;
 import qouteall.mini_scaled.item.ScaleBoxEntranceItem;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -193,6 +195,42 @@ class MiniatureModelTest {
         assertEquals(5, second.size());
         assertTrue(second.stream().noneMatch(quad -> quad.getDirection() == Direction.WEST));
         assertEquals(0.125f, Float.intBitsToFloat(second.get(0).getVertices()[0]));
+    }
+
+    @Test
+    void denseExteriorKeepsTheWallBesideEitherEntranceWhileInwardPreviewsUseTheirShell() {
+        var world = new BoxSnapshotTest.BlocksView();
+        var low = new BlockPos(1, 1, 1);
+        var high = new BlockPos(30, 30, 30);
+        world.states.put(low.east(), Blocks.STONE.defaultBlockState());
+        world.states.put(high.west(), Blocks.STONE.defaultBlockState());
+        // Six floors of nine irrigated plots. Four double-sided crop planes
+        // per plant produce 34,560 uncullable quads between the two walls.
+        for (int y = 4; y <= 24; y += 4) {
+            for (int x = 0; x < 27; x++) {
+                for (int z = 0; z < 27; z++) {
+                    if (x % 9 == 4 && z % 9 == 4) continue;
+                    world.states.put(new BlockPos(x, y, z), Blocks.WHEAT.defaultBlockState());
+                }
+            }
+        }
+        var preview = single(BoxSnapshot.capture(world, BlockPos.ZERO, 32, null));
+        var crop = new BakedModelWrapper<BakedModel>(CUBE) {
+            @Override
+            public List<BakedQuad> getQuads(BlockState state, Direction face, RandomSource random, ModelData data, RenderType layer) {
+                if (face != null) return List.of();
+                return Collections.nCopies(8, new BakedQuad(new int[32], -1, Direction.NORTH, null, true));
+            }
+        };
+        Function<BlockState, BakedModel> models = state -> state.is(Blocks.WHEAT) ? crop : CUBE;
+        assertEquals(0, MiniatureModel.bake(preview, models, null).count());
+        for (var entrance : List.of(low, high)) {
+            var mesh = MiniatureModel.bake(preview, models, null, entrance);
+            assertEquals(32768, mesh.count());
+            var wall = mesh.layers().get(RenderType.solid());
+            assertEquals(6, wall.size());
+            assertEquals(entrance.getY() / 32f, Float.intBitsToFloat(wall.get(0).getVertices()[1]));
+        }
     }
 
     @Test

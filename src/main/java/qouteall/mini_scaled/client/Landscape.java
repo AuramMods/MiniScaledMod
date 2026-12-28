@@ -15,6 +15,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import qouteall.mini_scaled.BoxKey;
 import qouteall.mini_scaled.BoxPreview;
@@ -24,11 +25,12 @@ final class Landscape implements AutoCloseable {
     private final VertexBuffer surface;
     private final VertexBuffer deck;
 
-    Landscape(BoxKey room, CompoundTag landscape) {
+    Landscape(BoxKey room, CompoundTag landscape, Vec3 center) {
         var key = new BoxKey(room.instance(), 32, room.color());
         var preview = BoxPreview.decode(key, landscape.getCompound("terrain"));
-        terrain = blocks(preview);
-        deck = blocks(BoxPreview.decode(key, landscape.getCompound("deck")));
+        var start = BlockPos.of(landscape.getLong("start"));
+        terrain = blocks(preview, BlockPos.containing(center).subtract(start));
+        deck = blocks(BoxPreview.decode(key, landscape.getCompound("deck")), new BlockPos(16, 16, 16));
         surface = ground(landscape.getIntArray("surface"), preview);
     }
 
@@ -42,9 +44,9 @@ final class Landscape implements AutoCloseable {
         return buffer;
     }
 
-    private static VertexBuffer blocks(BoxPreview preview) {
+    private static VertexBuffer blocks(BoxPreview preview, BlockPos entrance) {
         if (preview == null) return null;
-        var mesh = MiniatureModel.bake(preview);
+        var mesh = MiniatureModel.bake(preview, entrance);
         var builder = new BufferBuilder(65536);
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.NEW_ENTITY);
         for (var layer : mesh.layers().values()) {

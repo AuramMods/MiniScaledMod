@@ -101,7 +101,7 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
         var version = new Version(preview.root(), preview.revision());
         try {
             return meshes.get(version, () -> {
-                var raw = bake(preview);
+                var raw = bake(preview, null);
                 var layers = new HashMap<>(raw.layers());
                 var translucent = new ArrayList<>(layers.getOrDefault(RenderType.translucent(), List.of()));
                 var shell = originalModel.getQuads(MiniScaledRegistries.HOST.get().defaultBlockState(), null,
@@ -148,15 +148,24 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
         return mesh.layers().getOrDefault(layer, List.of());
     }
 
-    static Mesh bake(BoxPreview preview) {
+    static Mesh bake(BoxPreview preview, BlockPos entrance) {
         Minecraft game = Minecraft.getInstance();
-        return bake(preview, game.getBlockRenderer()::getBlockModel, game.getBlockColors());
+        return bake(preview, game.getBlockRenderer()::getBlockModel, game.getBlockColors(), entrance);
     }
 
     static Mesh bake(BoxPreview preview, Function<BlockState, BakedModel> models, BlockColors colors) {
+        return bake(preview, models, colors, null);
+    }
+
+    static Mesh bake(BoxPreview preview, Function<BlockState, BakedModel> models, BlockColors colors, BlockPos entrance) {
         MeshBuilder builder = new MeshBuilder(preview, models, colors);
         BoxSnapshot root = preview.snapshots().get(preview.root());
-        return builder.render(root, new MiniatureTransform(root.size()), 1) ? builder.finish() : Mesh.EMPTY;
+        var transform = new MiniatureTransform(root.size());
+        if (!builder.render(root, transform, 1)) {
+            if (entrance == null) return Mesh.EMPTY;
+            builder.nearby(root, transform, entrance);
+        }
+        return builder.finish();
     }
 
     private static final class MeshBuilder {
@@ -196,17 +205,36 @@ public final class MiniatureModel extends BakedModelWrapper<BakedModel> {
                             // even though the physical room barrier is invisible in-world.
                             state = MiniScaledRegistries.BARRIER.get().defaultBlockState();
                         } else if (state.getRenderShape() != RenderShape.MODEL) continue;
-                        if (unsupported.contains(state)) continue;
-                        try {
-                            if (!add(snapshot, transform, state, column, row, depth)) return false;
-                        } catch (RuntimeException incompatible) {
-                            unsupported.add(state);
-                            LOGGER.warn("Skipping miniature model for {} without world data", state, incompatible);
-                        }
+                        if (!renderBlock(snapshot, transform, state, column, row, depth)) return false;
                     }
                 }
             }
             return true;
+        }
+
+        // An exterior has no enclosing shell to hide a missing mesh. On overflow,
+        // spend the same budget nearest the entrance, without expanding sibling boxes.
+        private void nearby(BoxSnapshot root, MiniatureTransform transform, BlockPos entrance) {
+            layers.clear();
+            count = 0;
+            int radius = root.size() - 1;
+            for (var pos : BlockPos.withinManhattan(entrance, radius, radius, radius)) {
+                var state = root.at(pos.getX(), pos.getY(), pos.getZ());
+                if (state == null || state.getRenderShape() != RenderShape.MODEL) continue;
+                if (state.getBlock() instanceof ScaleBoxPlaceholderBlock) state = MiniScaledRegistries.BARRIER.get().defaultBlockState();
+                if (!renderBlock(root, transform, state, pos.getX(), pos.getY(), pos.getZ())) break;
+            }
+        }
+
+        private boolean renderBlock(BoxSnapshot snapshot, MiniatureTransform transform, BlockState state, int column, int row, int depth) {
+            if (unsupported.contains(state)) return true;
+            try {
+                return add(snapshot, transform, state, column, row, depth);
+            } catch (RuntimeException incompatible) {
+                unsupported.add(state);
+                LOGGER.warn("Skipping miniature model for {} without world data", state, incompatible);
+                return true;
+            }
         }
 
         private boolean add(BoxSnapshot snapshot, MiniatureTransform transform, BlockState state, int column, int row, int depth) {

@@ -167,7 +167,7 @@ final class ExteriorRenderer {
         ExteriorView view = null;
         boolean unchanged = true;
         for (var layer : layers) {
-            if (layer.mesh == null) layer.mesh = new Landscape(layer.room, layer.landscape);
+            if (layer.mesh == null) layer.mesh = new Landscape(layer.room, layer.landscape, layer.center);
             view = layer.view(event, view, progress);
             unchanged &= view.sameCamera(layer.projected);
             layer.projected = view;
