@@ -79,6 +79,34 @@ class ExteriorRendererTest {
     }
 
     @Test
+    void outwardViewsComposeOffCenterEyesRotationsAndScaleWithoutMovingTheParentRoom() {
+        var camera = new PoseStack();
+        camera.translate(.03, -.07, 0);
+        var projection = new Matrix4f().perspective(1.2f, 1.7f, .05f, 192).translate(.04f, -.08f, 0);
+        var origin = new BlockPos(-22000000, 64, 2048);
+        var host = Vec3.atLowerCornerOf(origin).add(6.5, 3.5, 1.5);
+        var turn = new Quaternionf().rotationY((float) Math.PI / 2);
+        var first = ExteriorView.create(camera.last(), projection, 4, new Vec3(.25, 0, 0), host, turn, host.add(-16.5, -16.5, -16.5));
+        var original = new Matrix4f(first.world().last().pose());
+        var outer = first.outward(origin, 8, CENTER, new Quaternionf().rotationX((float) Math.PI / 2), START);
+        assertEquals(32, outer.size());
+        assertEquals(0, CENTER.add(2.5 / 8, 2.75 / 8, -.5 / 8).distanceTo(outer.eye()), 1e-6);
+        assertEquals(original, first.world().last().pose());
+
+        // The parent's floor is the bottom face of its one-block entrance on the deck.
+        var floor = first.terrain().transformPosition(new Vector3f(16.5f, 13, 16.5f));
+        var deck = outer.deck().transformPosition(new Vector3f(16.8125f, 16, 16.1875f));
+        assertEquals(0, floor.distance(deck), .0001f);
+        var terrain = outer.terrain().transformPosition(new Vector3f(16.8125f, 16.8125f, 16));
+        assertEquals(0, floor.distance(terrain), .0001f);
+        var hostPoint = new Vector3f(1, -12, -20);
+        var expected = projection.mul(outer.world().last().pose(), new Matrix4f()).transformProject(new Vector3f(hostPoint));
+        var actual = outer.lodProjection().mul(outer.lodView()).transformProject(hostPoint);
+        assertEquals(expected.x, actual.x, .00001f);
+        assertEquals(expected.y, actual.y, .00001f);
+    }
+
+    @Test
     void coarseSurfaceNeverCoversTheDetailedFloorOrShoreline() {
         for (int y : new int[]{0, 16, 32}) {
             assertTrue(Landscape.insideSnapshot(0, y, 0));

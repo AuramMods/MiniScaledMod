@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -26,71 +27,115 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import qouteall.mini_scaled.BoxKey;
+import qouteall.mini_scaled.BoxPreview;
 import qouteall.mini_scaled.MiniScaledRegistries;
 import qouteall.mini_scaled.ScaleBoxGeneration;
 import qouteall.mini_scaled.ViewSettings;
+
+import java.util.ArrayList;
+import java.util.List;
 
 final class ExteriorRenderer {
     private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     private static final float CLIP_OVERSCAN = 1.01f;
     private static final float BACKDROP_DISTANCE = 128;
-    private final SceneActors actors = new SceneActors();
+    private final List<Layer> layers = new ArrayList<>();
     private final ExteriorLods lods = new ExteriorLods();
     private TextureTarget target;
-    private BoxKey room;
-    private BlockPos origin;
-    private CompoundTag frame;
-    private CompoundTag landscape;
-    private Landscape mesh;
-    private Vec3 before;
-    private Vec3 center;
-    private Quaternionf previous;
-    private Quaternionf rotation;
     private long update;
     private long lastDraw;
-    private ExteriorView projected;
 
-    void receive(BoxKey key, CompoundTag tag) {
-        var game = Minecraft.getInstance();
-        if (game.level == null) return;
-        if (!key.equals(room)) close();
-        room = key;
-        origin = BlockPos.of(tag.getLong("origin"));
-        frame = tag;
-        var next = SceneActors.position(tag);
-        before = center == null || center.distanceToSqr(next) > 256 ? next : center;
-        center = next;
-        var orientation = new Quaternionf(tag.getFloat("qx"), tag.getFloat("qy"), tag.getFloat("qz"), tag.getFloat("qw"));
-        previous = rotation == null ? orientation : rotation;
-        rotation = orientation;
-        update = game.level.getGameTime();
-        actors.receive(tag, ViewSettings.rate());
-        if (tag.contains("landscape")) {
-            landscape = tag.getCompound("landscape");
+    private static final class Layer {
+        final BoxKey room;
+        final BlockPos origin;
+        final SceneActors actors = new SceneActors();
+        CompoundTag frame;
+        CompoundTag landscape;
+        Landscape mesh;
+        Vec3 before;
+        Vec3 center;
+        Quaternionf previous;
+        Quaternionf rotation;
+        ExteriorView projected;
+
+        Layer(BoxKey room, CompoundTag tag) {
+            this.room = room;
+            origin = BlockPos.of(tag.getLong("origin"));
+        }
+
+        void receive(CompoundTag tag) {
+            frame = tag;
+            var next = SceneActors.position(tag);
+            before = center == null || center.distanceToSqr(next) > 256 ? next : center;
+            center = next;
+            var orientation = new Quaternionf(tag.getFloat("qx"), tag.getFloat("qy"), tag.getFloat("qz"), tag.getFloat("qw"));
+            previous = rotation == null ? orientation : rotation;
+            rotation = orientation;
+            actors.receive(tag, ViewSettings.rate());
+            if (tag.contains("landscape")) {
+                landscape = tag.getCompound("landscape");
+                reload();
+            }
+        }
+
+        void reload() {
             if (mesh != null) mesh.close();
             mesh = null;
             projected = null;
         }
+
+        ExteriorView view(RenderLevelStageEvent event, ExteriorView inner, float progress) {
+            var position = before.lerp(center, progress);
+            var orientation = previous.slerp(rotation, progress, new Quaternionf());
+            var start = Vec3.atLowerCornerOf(BlockPos.of(landscape.getLong("start")));
+            if (inner != null) return inner.outward(origin, room.size(), position, orientation, start);
+            return ExteriorView.create(event.getPoseStack().last(), event.getProjectionMatrix(), room.size(),
+                eyeOffset(origin, room.size(), event.getCamera().getPosition()), position, orientation, start);
+        }
+    }
+
+    void receive(BoxKey key, CompoundTag tag) {
+        var game = Minecraft.getInstance();
+        if (game.level == null) return;
+        if (!layers.isEmpty() && !layers.get(0).room.equals(key)) close();
+        update = game.level.getGameTime();
+        var parents = tag.getList("parents", Tag.TAG_COMPOUND);
+        int depth = 0;
+        while (key != null && depth < BoxPreview.LEVELS) {
+            var layer = depth < layers.size() ? layers.get(depth) : null;
+            if (layer == null || !layer.room.equals(key)) {
+                if (!tag.contains("landscape")) break;
+                layer = new Layer(key, tag);
+                if (depth == layers.size()) layers.add(layer);
+                else layers.set(depth, layer).reload();
+            }
+            layer.receive(tag);
+            depth++;
+            if (depth > parents.size()) break;
+            tag = parents.getCompound(depth - 1);
+            key = BoxKey.read(tag);
+        }
+        truncate(depth);
+    }
+
+    private void truncate(int depth) {
+        if (layers.size() <= depth) return;
+        while (layers.size() > depth) layers.remove(layers.size() - 1).reload();
+        lods.close();
+        lastDraw = 0;
     }
 
     void reload() {
         lods.close();
-        if (mesh != null) mesh.close();
+        for (var layer : layers) layer.reload();
         if (target != null) target.destroyBuffers();
-        mesh = null;
         target = null;
-        projected = null;
     }
 
     void close() {
-        if (room == null) return;
+        if (layers.isEmpty()) return;
         reload();
-        room = null;
-        center = null;
-        frame = null;
-        landscape = null;
-        rotation = null;
-        actors.clear();
+        layers.clear();
     }
 
     static Vec3 eyeOffset(BlockPos origin, int size, Vec3 eye) {
@@ -99,29 +144,34 @@ final class ExteriorRenderer {
 
     void render(RenderLevelStageEvent event) {
         var game = Minecraft.getInstance();
-        boolean inside = room != null && ScaleBoxGeneration.contains(origin, room.size(), game.player.blockPosition());
+        var inner = layers.isEmpty() ? null : layers.get(0);
+        boolean inside = inner != null && ScaleBoxGeneration.contains(inner.origin, inner.room.size(), game.player.blockPosition());
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            boolean ready = inside && landscape != null;
-            if (ready) project(game, event);
-            backdrop(event, ready ? target : null);
-            if (ready) {
-                mesh.drawNear(projected, RenderType.entityCutout(WHITE));
-                actors.draw(projected.world(), projected.eye(), event.getPartialTick());
+            if (inside) project(game, event);
+            backdrop(event, inside ? target : null);
+            if (inside) {
+                for (int i = layers.size() - 1; i >= 0; i--) {
+                    var layer = layers.get(i);
+                    var view = layer.projected;
+                    layer.mesh.drawNear(view, RenderType.entityCutout(WHITE));
+                    layer.actors.draw(view.world(), view.eye(), event.getPartialTick());
+                }
             }
         } else if (inside && event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
-            edges(game, event);
+            edges(game, event, inner.room, inner.origin);
         }
     }
 
-    private ExteriorView view(Minecraft game, RenderLevelStageEvent event) {
-        float progress = Mth.clamp((game.level.getGameTime() - update + event.getPartialTick()) / Math.max(1, ViewSettings.rate()), 0, 1);
-        return ExteriorView.create(event.getPoseStack().last(), event.getProjectionMatrix(), room.size(),
-            eyeOffset(origin, room.size(), event.getCamera().getPosition()), before.lerp(center, progress),
-            previous.slerp(rotation, progress, new Quaternionf()), Vec3.atLowerCornerOf(BlockPos.of(landscape.getLong("start"))));
-    }
-
     private void project(Minecraft game, RenderLevelStageEvent event) {
-        if (mesh == null) mesh = new Landscape(room, landscape);
+        float progress = Mth.clamp((game.level.getGameTime() - update + event.getPartialTick()) / Math.max(1, ViewSettings.rate()), 0, 1);
+        ExteriorView view = null;
+        boolean unchanged = true;
+        for (var layer : layers) {
+            if (layer.mesh == null) layer.mesh = new Landscape(layer.room, layer.landscape);
+            view = layer.view(event, view, progress);
+            unchanged &= view.sameCamera(layer.projected);
+            layer.projected = view;
+        }
         var main = game.getMainRenderTarget();
         var mode = ViewSettings.MODE.get();
         double divisor = mode == ViewSettings.Mode.CLEAR ? 1 : 1 + ViewSettings.BLUR.get();
@@ -130,8 +180,7 @@ final class ExteriorRenderer {
         int height = Math.max(1, (int) (main.height / divisor));
         boolean resize = target == null || target.width != width || target.height != height;
         long now = System.nanoTime();
-        var view = view(game, event);
-        if (!resize && mode == ViewSettings.Mode.PERFORMANCE && now - lastDraw < 50_000_000L && view.sameCamera(projected)) return;
+        if (!resize && mode == ViewSettings.Mode.PERFORMANCE && now - lastDraw < 50_000_000L && unchanged) return;
         var projection = new Matrix4f(RenderSystem.getProjectionMatrix());
         var sorting = RenderSystem.getVertexSorting();
         try {
@@ -142,8 +191,7 @@ final class ExteriorRenderer {
                 target = new TextureTarget(width, height, true, Minecraft.ON_OSX);
                 target.setFilterMode(GL11.GL_LINEAR);
             }
-            draw(game, view, event.getPartialTick());
-            projected = view;
+            draw(game, event.getPartialTick());
             lastDraw = now;
         } finally {
             RenderSystem.setProjectionMatrix(projection, sorting);
@@ -196,7 +244,10 @@ final class ExteriorRenderer {
         }
     }
 
-    private void draw(Minecraft game, ExteriorView view, float partial) {
+    private void draw(Minecraft game, float partial) {
+        var outer = layers.get(layers.size() - 1);
+        var view = outer.projected;
+        var frame = outer.frame;
         int sky = frame.getInt("sky");
         float time = frame.getFloat("time");
         float rain = frame.getFloat("rain");
@@ -214,20 +265,26 @@ final class ExteriorRenderer {
         // Voxy owns scratch depth in host units. Start the scaled scene with fresh
         // depth even when the destination is still warming up.
         if (ViewSettings.MODE.get() == ViewSettings.Mode.STATIC) lods.close();
-        else lods.draw(room.instance(), landscape, view, target, light);
+        else lods.draw(outer.room.instance(), outer.landscape, view, target, light);
         target.bindWrite(true);
         RenderSystem.depthMask(true);
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
-        RenderSystem.setShaderColor(light, light, light, 1);
+        // All layers use the same camera depth. Draw the outer sky and LODs once,
+        // then let nearer room geometry occlude the layers beyond it.
         RenderSystem.setProjectionMatrix(view.distantProjection(), RenderSystem.getVertexSorting());
-        mesh.drawSurface(view.terrain());
-        mesh.drawTerrain(view.terrain());
-        RenderSystem.setShaderColor(1, 1, 1, 1);
-        mesh.drawDeck(view.deck());
-        actors.draw(view.world(), view.eye(), partial);
+        for (int i = layers.size() - 1; i >= 0; i--) {
+            var layer = layers.get(i);
+            var projected = layer.projected;
+            RenderSystem.setShaderColor(light, light, light, 1);
+            layer.mesh.drawSurface(projected.terrain());
+            layer.mesh.drawTerrain(projected.terrain());
+            RenderSystem.setShaderColor(1, 1, 1, 1);
+            layer.mesh.drawDeck(projected.deck());
+            layer.actors.draw(projected.world(), projected.eye(), partial);
+        }
     }
 
-    private void edges(Minecraft game, RenderLevelStageEvent event) {
+    private void edges(Minecraft game, RenderLevelStageEvent event, BoxKey room, BlockPos origin) {
         var pose = event.getPoseStack();
         int size = room.size();
         Vec3 eye = event.getCamera().getPosition().subtract(Vec3.atLowerCornerOf(origin));

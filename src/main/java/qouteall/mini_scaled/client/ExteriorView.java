@@ -1,6 +1,7 @@
 package qouteall.mini_scaled.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -10,6 +11,17 @@ record ExteriorView(Vec3 eye, PoseStack world, Matrix4f terrain, Matrix4f deck, 
                     int size, Vector4f snapshot) {
     static ExteriorView create(PoseStack.Pose camera, Matrix4f projection, int size, Vec3 local,
                                Vec3 center, Quaternionf orientation, Vec3 start) {
+        return create(camera, projection, 1, size, local, center, orientation, start);
+    }
+
+    ExteriorView outward(BlockPos origin, int parentSize, Vec3 center, Quaternionf orientation, Vec3 start) {
+        // The projected eye and axes are already in the parent pocket's coordinates.
+        var local = ExteriorRenderer.eyeOffset(origin, parentSize, eye);
+        return create(world.last(), projection, size, parentSize, local, center, orientation, start);
+    }
+
+    private static ExteriorView create(PoseStack.Pose camera, Matrix4f projection, int priorScale, int size,
+                                       Vec3 local, Vec3 center, Quaternionf orientation, Vec3 start) {
         var world = new PoseStack();
         world.last().pose().set(camera.pose());
         world.last().normal().set(camera.normal());
@@ -22,7 +34,7 @@ record ExteriorView(Vec3 eye, PoseStack world, Matrix4f terrain, Matrix4f deck, 
         Vec3 relative = start.subtract(eye);
         var terrain = world.last().pose().translate((float) relative.x, (float) relative.y, (float) relative.z, new Matrix4f());
         var snapshot = new Vector4f((float) (relative.x + 16), (float) (relative.y + 16), (float) (relative.z + 16), 16);
-        return new ExteriorView(eye, world, terrain, deck, new Matrix4f(projection), size, snapshot);
+        return new ExteriorView(eye, world, terrain, deck, new Matrix4f(projection), priorScale * size, snapshot);
     }
 
     // Keep the low-resolution pass out of cutout holes near the eye. Overlap the

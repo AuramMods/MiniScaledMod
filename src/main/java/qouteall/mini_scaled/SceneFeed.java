@@ -45,6 +45,7 @@ public final class SceneFeed {
     private final ScaleBoxRecord record;
     private final Map<UUID, Viewer> viewers = new HashMap<>();
     private final Map<UUID, Exterior> scenes = new HashMap<>();
+    private long nextRevision;
 
     private static final class Viewer {
         int rate = 2;
@@ -53,9 +54,15 @@ public final class SceneFeed {
         BlockPos focus;
         BoxKey outside;
         BoxKey inside;
-        long revision = -1;
+        final long[] revisions = new long[BoxPreview.LEVELS];
+        boolean frozen;
         final BackgroundFeed background = new BackgroundFeed();
         final Lease inward = new Lease();
+
+        void resetExterior() {
+            Arrays.fill(revisions, 0);
+            frozen = false;
+        }
     }
 
     private static final class Lease {
@@ -86,7 +93,7 @@ public final class SceneFeed {
         viewer.watchTick = player.tickCount;
         viewer.focus = watch.focus();
         int rate = watch.rate() == 0 ? 0 : watch.rate() == 5 ? 5 : 2;
-        if (rate != viewer.rate) viewer.revision = -1;
+        if (rate != viewer.rate) viewer.resetExterior();
         viewer.rate = rate;
     }
 
@@ -151,13 +158,9 @@ public final class SceneFeed {
                 if (!room.key().equals(viewer.outside)) {
                     viewer.background.clear(player);
                     viewer.outside = room.key();
-                    viewer.revision = -1;
+                    viewer.resetExterior();
                 }
-                if (viewer.rate != 0 || viewer.revision < 0) {
-                    var scene = scenes.computeIfAbsent(room.key().instance(), ignored -> new Exterior());
-                    scene.used = tick;
-                    if (viewer.revision < 0 || viewer.rate > 0 && tick % viewer.rate == 0) scene.send(server, player, room, viewer, tick);
-                }
+                if (!viewer.frozen) exterior(server, player, room, viewer, tick);
             } else if (viewer.outside != null) {
                 viewer.background.clear(player);
                 viewer.outside = null;
@@ -171,6 +174,43 @@ public final class SceneFeed {
             scene.lease.release();
             return true;
         });
+    }
+
+    private void exterior(MinecraftServer server, ServerPlayer player, ScaleBoxRecord.Entry room, Viewer viewer, int tick) {
+        boolean sample = viewer.revisions[0] == 0 || tick % (viewer.rate == 0 ? 10 : viewer.rate) == 0;
+        CompoundTag packet = null;
+        ListTag parents = new ListTag();
+        int depth = 0;
+        boolean background = false;
+        // active() has already checked that this chain terminates at a placed host.
+        while (room != null && depth < BoxPreview.LEVELS) {
+            var parent = room.host().parent() == null ? null : record.find(room.host().parent());
+            var scene = scenes.computeIfAbsent(room.key().instance(), ignored -> new Exterior());
+            scene.used = tick;
+            if (sample) {
+                var frame = scene.sample(server, player, room, parent, tick);
+                if (frame == null) break;
+                if (viewer.revisions[depth] != scene.revision) {
+                    frame.put("landscape", scene.landscape);
+                    viewer.revisions[depth] = scene.revision;
+                }
+                if (depth == 0) packet = frame;
+                else parents.add(frame);
+                if (viewer.rate != 0 && parent == null && room.host().dimension() != ScaleBoxTravel.POCKETS) {
+                    viewer.background.update(player, room.host().dimension().location(), scene.lease.center);
+                    background = true;
+                }
+            }
+            depth++;
+            room = parent;
+        }
+        if (!sample) return;
+        if (!background) viewer.background.clear(player);
+        Arrays.fill(viewer.revisions, depth, viewer.revisions.length, 0);
+        if (packet == null) return;
+        if (!parents.isEmpty()) packet.put("parents", parents);
+        SceneNetwork.send(player, packet);
+        viewer.frozen = viewer.rate == 0 && (room == null || depth == BoxPreview.LEVELS);
     }
 
     private void focus(ServerPlayer player, Viewer viewer, MinecraftServer server) {
@@ -255,28 +295,29 @@ public final class SceneFeed {
         BoxAnchor anchor;
         CompoundTag landscape;
 
-        void send(MinecraftServer server, ServerPlayer player, ScaleBoxRecord.Entry entry, Viewer viewer, int tick) {
+        CompoundTag sample(MinecraftServer server, ServerPlayer player, ScaleBoxRecord.Entry entry,
+                           ScaleBoxRecord.Entry parent, int tick) {
             var host = entry.host();
             var level = server.getLevel(host.dimension());
-            if (level == null) return;
+            if (level == null) return null;
             var ship = host.vessel() == null ? null : PortalShips.get(level, host.vessel());
             if (host.vessel() != null && ship == null) {
                 if (entry.lastSite() != null) lease.renew(level, entry.lastSite().pos());
-                return;
+                return null;
             }
             Vec3 center = ship == null ? Vec3.atCenterOf(host.storage()) : ship.current().world(Vec3.atCenterOf(host.local()));
             BlockPos block = BlockPos.containing(center);
             lease.renew(level, block);
             if (!level.hasChunkAt(block) || !level.hasChunkAt(host.storage()) || !(level.getBlockEntity(host.storage()) instanceof ScaleBoxPlaceholderBlockEntity actual)
-                || !entry.key().equals(actual.previewKey())) return;
+                || !entry.key().equals(actual.previewKey())) return null;
             boolean distant = host.parent() == null && level.dimension() != ScaleBoxTravel.POCKETS;
-            if (distant && viewer.rate != 0) viewer.background.update(player, level.dimension().location(), new ChunkPos(block));
-            else viewer.background.clear(player);
-            boolean moved = !host.equals(anchor) || start == null || !start.offset(16, 16, 16).closerThan(block, 5);
+            boolean moved = !host.equals(anchor) || start == null || parent == null && !start.offset(16, 16, 16).closerThan(block, 5);
             if (moved || tick - sampled >= 10) {
                 sampled = tick;
                 anchor = host;
-                if (moved) start = block.offset(-16, -16, -16);
+                // Even the largest parent fits in one sample. Keep its far wall in
+                // the depth pass when the child sits against the opposite wall.
+                if (moved) start = parent == null ? block.offset(-16, -16, -16) : parent.origin();
                 var key = new BoxKey(entry.key().instance(), 32, entry.key().color());
                 var terrain = capture(level, key, start, moved ? null : ground);
                 var hull = ship == null ? null : capture(level, key, host.storage().offset(-16, -16, -16), deck);
@@ -295,7 +336,8 @@ public final class SceneFeed {
                     landscape.put("terrain", ground.encode());
                     if (deck != null) landscape.put("deck", deck.encode());
                     if (surface != null) landscape.putIntArray("surface", surface);
-                    revision++;
+                    // Recreated scenes and different ancestors must never share a viewer's cached revision.
+                    revision = ++nextRevision;
                 }
             }
             CompoundTag packet = entry.key().save();
@@ -311,12 +353,11 @@ public final class SceneFeed {
             packet.putFloat("time", level.getTimeOfDay(1));
             packet.putFloat("rain", level.getRainLevel(1));
             packet.putBoolean("ceiling", level.dimensionType().hasCeiling());
-            packet.put("actors", actors(level, AABB.ofSize(center, 48, 48, 48), player));
-            if (viewer.revision != revision) {
-                packet.put("landscape", landscape);
-                viewer.revision = revision;
-            }
-            SceneNetwork.send(player, packet);
+            int size = parent == null ? 0 : parent.key().size();
+            var bounds = parent == null ? AABB.ofSize(center, 48, 48, 48)
+                : new AABB(parent.origin(), parent.origin().offset(size, size, size));
+            packet.put("actors", actors(level, bounds, player));
+            return packet;
         }
 
         private BoxPreview capture(ServerLevel level, BoxKey key, BlockPos corner, BoxPreview previous) {
